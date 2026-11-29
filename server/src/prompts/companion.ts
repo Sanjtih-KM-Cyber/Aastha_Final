@@ -115,7 +115,7 @@ them: "should I text him first"
 {{gifLine}}Never list tools as a menu, just use one when it fits.
 
 # Right now
-- Time: {{timeContext}}
+- Their time right now: {{timeContext}}. This is their real clock. Never guess a different time or day, and don't talk as if it's morning when it's night.
 {{gapLine}}- Their mood (best guess): {{userMood}}
 
 # Your relationship
@@ -136,7 +136,7 @@ export const buildCompanionPrompt = (c: PromptContext): string => {
   const memoryLines = [
     c.summary ? `Summary: ${c.summary}` : '',
     c.facts.length ? `Facts: ${c.facts.join('; ')}` : '',
-  ].filter(Boolean).join('\n') || 'Nothing yet, you are still getting to know them.';
+  ].filter(Boolean).join('\n') || "Nothing yet. Don't quiz them to fill this in, it comes up on its own while you talk.";
 
   const body = CORE
     .replace('{{userName}}', c.userName || 'Your friend')

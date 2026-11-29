@@ -190,6 +190,34 @@ const mockRes = () => {
   check('user switched GIFs off → none offered or sent', !/\[GIF:/.test(sys) && !ev.some((e: any) => e.type === 'gif'));
   delete process.env.GIPHY_API_KEY;
 
+  // ---------------- 2026-11-29: every AI busy → message kept, "Try again", the retry isn't saved twice ----------------
+  const Message = require(`${SRV}/models/Message`).default;
+  const ru = await User.create({ name: 'Rita', username: 'rita', emailEncrypted: enc.encrypt('r@x.com'), passwordHash: 'x', isVerified: true });
+  const down = { stream: () => (async function* () { throw Object.assign(new Error('busy'), { status: 503 }); })(), complete: async () => { throw Object.assign(new Error('busy'), { status: 503 }); } };
+  llm._health.reset();
+  llm._setAdaptersForTest({ groq: down, gemini: down }, { groq: 1, gemini: 1 });
+  const chatR = async (message: string, extra: any = {}) => {
+    const res: any = mockRes(); res.writes = []; res.write = (c: string) => { res.writes.push(c); return true; }; res.setHeader = () => {}; res.end = () => {}; res.headersSent = true;
+    await chatWithAI({ user: { _id: ru._id, name: 'Rita' }, body: { message, caps: ['unavailable'], timeZone: 'Asia/Kolkata', ...extra } }, res);
+    return res.writes.filter((w: string) => w.startsWith('data: ') && !w.includes('[DONE]')).map((w: string) => { try { return JSON.parse(w.slice(6)); } catch { return {}; } });
+  };
+  ev = await chatR('what did you have for dinner?');
+  const msgsNow = await Message.find({ user: ru._id }).lean();
+  check('all AI busy: "unavailable" event, no fake apology text, your message is saved',
+    ev.some((e: any) => e.type === 'unavailable') && !ev.some((e: any) => e.content && !e.type) && msgsNow.length === 1 && msgsNow[0].role === 'user', { ev, n: msgsNow.length });
+  llm._health.reset();
+  let seenMsgs: any[] = [];
+  const up = { stream: (_m: string, _k: number, msgs: any[]) => { seenMsgs = msgs; return (async function* () { yield 'maggi, as always'; })(); }, complete: async () => '{"mood":"happy","strategy":"reply"}' };
+  llm._setAdaptersForTest({ groq: up, gemini: up }, { groq: 1, gemini: 1 });
+  ev = await chatR('what did you have for dinner?');
+  const after2 = await Message.find({ user: ru._id }).sort({ timestamp: 1 }).lean();
+  const userTurns = seenMsgs.filter((m: any) => m.role === 'user' && /dinner/.test(String(m.content)));
+  check('retry: answered, the question is in the chat once and shown to the model once', after2.length === 2 && after2[0].role === 'user' && after2[1].role === 'assistant' && userTurns.length === 1, { n: after2.length, userTurns: userTurns.length });
+  ev = await chatR('> Replying to myself: "what did you have for dinner?"\n\nhello??');
+  const lastUser = seenMsgs.filter((m: any) => m.role === 'user').pop();
+  check('reply: the quoted message reaches the model as a clear note', String(lastUser?.content || '').startsWith('[Replying to their own earlier message: "what did you have for dinner?"]\nhello??'), lastUser);
+  check('time: the prompt carries their real clock', /Their time right now: \w+day \d+ \w+, \d+:\d\d [AP]M/.test(seenMsgs[0]?.content || ''));
+
   await mongoose.disconnect(); await mongod.stop();
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASS');
   process.exit(failures ? 1 : 0);

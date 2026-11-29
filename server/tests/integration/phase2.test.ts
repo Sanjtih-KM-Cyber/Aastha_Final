@@ -73,7 +73,7 @@ const msgs = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' 
   setup(async function* () { throw err(503); }, async function* () { yield 'from gemini'; }, { groq: 3, gemini: 1 });
   const r6 = await collect(llm.streamChat(msgs));
   check('all Groq candidates fail → Gemini fallback answers', r6 === 'from gemini', { r6, calls });
-  check('total attempts capped at 4', calls.length <= 4, calls);
+  check(`total attempts capped at ${llm.MAX_ATTEMPTS}`, calls.length <= llm.MAX_ATTEMPTS, calls);
 
   // 7. Everything down → LlmUnavailableError
   setup(async function* () { throw err(503); }, async function* () { throw err(503); });

@@ -25,7 +25,7 @@ const mockRes = () => {
   await mongoose.connect(mongod.getUri());
   const User = require(`${SRV}/models/User`).default;
   const Message = require(`${SRV}/models/Message`).default;
-  const { encrypt } = require(`${SRV}/utils/serverEncryption`);
+  const { encrypt, decrypt } = require(`${SRV}/utils/serverEncryption`);
   const llm = require(`${SRV}/services/llm`);
   const extras = require(`${SRV}/services/companionExtras`);
   const chat = require(`${SRV}/controllers/chatController`);
@@ -143,16 +143,23 @@ const mockRes = () => {
   await VoiceNote.create({ _id: 'vn-fresh-1', user: pw._id, buffer: Buffer.from('x'), mimeType: 'audio/wav' }).catch(() => {});
   const fs = async (body: any) => { const res = mockRes(); await me.freshStart({ user: pw, body, params: {}, query: {} } as any, res); return res; };
   check('fresh start: must pick something', (await fs({})).statusCode === 400);
-  r = await fs({ closeness: true });
+  // 2026-11-29: closeness or memories ALWAYS clear the chats too → always the password
+  const seed = () => Message.insertMany([{ user: pw._id, role: 'user', content: encrypt('hi'), timestamp: new Date() }, { user: pw._id, role: 'assistant', content: encrypt('hey'), timestamp: new Date() }]);
+  check('fresh start: closeness now clears chats too, so it needs the password', (await fs({ closeness: true })).statusCode === 422);
+  r = await fs({ closeness: true, password: 'right-pass' });
   let fresh: any = await User.findById(pw._id).lean();
-  check('fresh start: closeness alone needs no password, back to New friend, nickname gone, memories kept',
-    r.statusCode === 200 && fresh.bond.points === 0 && fresh.bond.override === null && !fresh.nickname?.value && fresh.facts.length === 1, fresh.bond);
+  check('fresh start: closeness → New friend, nickname gone, memories kept, old chats + voice notes gone',
+    r.statusCode === 200 && r.body.reset.chats === true && fresh.bond.points === 0 && fresh.bond.override === null && !fresh.nickname?.value && fresh.facts.length === 1
+    && (await Message.countDocuments({ user: pw._id })) === 0 && (await VoiceNote.countDocuments({ user: pw._id })) === 0, fresh.bond);
+  me._resetUnlockLimiter();
+  await seed();
   check('fresh start: memories need the password (422, never 401)', (await fs({ memories: true, password: 'nope' })).statusCode === 422);
   r = await fs({ memories: true, password: 'right-pass' });
   fresh = await User.findById(pw._id).lean();
-  check('fresh start: memories wiped, chats kept', r.statusCode === 200 && fresh.facts.length === 0 && !fresh.memorySummary && (await Message.countDocuments({ user: pw._id })) === 2);
+  check('fresh start: memories wiped and the chats with them', r.statusCode === 200 && fresh.facts.length === 0 && !fresh.memorySummary && (await Message.countDocuments({ user: pw._id })) === 0);
+  await seed();
   r = await fs({ chats: true, password: 'right-pass' });
-  check('fresh start: chats + voice notes deleted', r.statusCode === 200 && (await Message.countDocuments({ user: pw._id })) === 0 && (await VoiceNote.countDocuments({ user: pw._id })) === 0);
+  check('fresh start: chats alone still possible', r.statusCode === 200 && (await Message.countDocuments({ user: pw._id })) === 0);
   check('fresh start: account itself untouched', !!(await User.findById(pw._id)));
   me._resetUnlockLimiter();
 
@@ -341,6 +348,47 @@ const mockRes = () => {
   check('sarvam: out of credits → null (caller falls back to the HF Space)', (await sv.sarvamSpeak('hello', 'aastha')) === null);
   axios.post = realPost;
   delete process.env.SARVAM_API_KEY;
+
+  // ---------------- 2026-11-29: move memory to another account ----------------
+  const mt = require(`${SRV}/services/memoryTransfer`);
+  const oldAcc = await User.create({ name: 'Old', emailEncrypted: encrypt('old@x.com'), passwordHash: 'x', isVerified: true,
+    facts: [encrypt('Loves chai'), encrypt('Sister is Riya')], memorySummary: encrypt('Busy with exams.'),
+    followUps: [{ text: encrypt('your exam'), dueDate: new Date(Date.now() + 2 * 86_400_000), status: 'pending' }, { text: encrypt('old thing'), dueDate: new Date(Date.now() - 86_400_000), status: 'pending' }],
+    styleProfile: { avgWords: 6, emojiRate: 0.2, lowercase: 0.9, hinglish: 0.5, swears: 0, abbrev: 0.3, exclaim: 0.1, samples: 80 },
+    bond: { points: 200, level: 3 } });
+  const newAcc = await User.create({ name: 'New', emailEncrypted: encrypt('new@x.com'), passwordHash: 'x', isVerified: true, facts: [encrypt('loves chai.')], forgottenFacts: [] });
+  const exported = await mt.exportMemory(oldAcc._id);
+  check('memory file: readable facts, summary, only upcoming check-ins, style, closeness',
+    exported.kind === 'aastha-memory' && exported.facts.length === 2 && exported.summary === 'Busy with exams.' && exported.followUps.length === 1 && exported.style.samples === 80 && exported.closeness.points === 200, exported);
+  const json = JSON.parse(JSON.stringify(exported)); // as if it went through a file
+  const imp = await mt.importMemory(newAcc._id, json);
+  const after: any = await User.findById(newAcc._id).lean();
+  const afterFacts = after.facts.map((f: string) => decrypt(f));
+  check('memory import: merged, no duplicate ("loves chai." = "Loves chai"), check-in + style + closeness carried over',
+    imp.ok && imp.facts === 1 && afterFacts.length === 2 && afterFacts.includes('Sister is Riya') && decrypt(after.memorySummary) === 'Busy with exams.'
+    && after.followUps.length === 1 && after.styleProfile.samples === 80 && after.bond.points === 200 && imp.closeness === 'Close friend', { imp, afterFacts });
+  const again = await mt.importMemory(newAcc._id, json);
+  check('memory import: importing the same file twice adds nothing', !again.ok && again.reason === 'empty');
+  check('memory import: rejects other files', (await mt.importMemory(newAcc._id, { facts: ['x'] })).reason === 'invalid');
+  const big = await mt.importMemory(newAcc._id, { kind: 'aastha-memory', version: 1, facts: Array.from({ length: 100 }, (_, i) => `fact ${i} ${'x'.repeat(300)}`), closeness: { points: 1 } });
+  const capped: any = await User.findById(newAcc._id).lean();
+  check('memory import: capped at 40 facts of ≤ 160 chars, closeness never lowered', big.ok && capped.facts.length === 40 && decrypt(capped.facts[39]).length <= 160 && capped.bond.points === 200);
+  let r2 = mockRes(); await me.importMemoryFile({ user: newAcc, body: { file: { nope: 1 } }, params: {}, query: {} } as any, r2);
+  check('memory import endpoint: wrong file → 400', r2.statusCode === 400);
+
+  // ---------------- 2026-11-29: replies reach the model clearly ----------------
+  const rq = require(`${SRV}/services/replyQuote`);
+  check('reply: own message → "their own earlier message", body kept', rq.replyForModel('> Replying to myself: "hey you there?"\n\nhello??') === '[Replying to their own earlier message: "hey you there?"]\nhello??');
+  check('reply: to Aastha → "your earlier message"', rq.replyForModel('> Replying to Aastha: "what did you eat"\n\nmaggi').startsWith('[Replying to your earlier message: "what did you eat"]'));
+  check('reply: old format still understood, plain text untouched', rq.replyForModel('> Replying to: "x"\n\ny') === '[Replying to an earlier message: "x"]\ny' && rq.replyForModel('just text') === 'just text');
+
+  // ---------------- 2026-11-29: the clock comes from their time zone ----------------
+  const { describeNow } = require(`${SRV}/services/timeGap`);
+  const at29 = new Date('2026-11-29T16:45:00Z'); // 22:15 in India
+  const line = describeNow(at29, 'Asia/Kolkata');
+  check('time: their local time and day, not the server clock', /Sunday 29 November, 10:15 PM \(late night/.test(line), line);
+  check('time: another zone gets its own time', /11:45 AM \(morning\)/.test(describeNow(at29, 'America/New_York')), describeNow(at29, 'America/New_York'));
+  check('time: prompt says it is their real clock', buildCompanionPrompt({ persona: 'aastha', userName: 'S', userMood: 'neutral', facts: [], timeContext: line, voiceAvailable: true }).includes(`Their time right now: ${line}. This is their real clock.`));
 
   await mongoose.disconnect();
   await mongod.stop();

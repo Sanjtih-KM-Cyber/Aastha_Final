@@ -19,26 +19,30 @@ export const FreshStartCard: React.FC<{ botName: string }> = ({ botName }) => {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const needsPassword = pick.memories || pick.chats;
+  // Resetting closeness or memories always clears the chat too (owner, 2026-11-29): the old messages would bring
+  // everything straight back. The server enforces the same.
+  const chatsForced = pick.closeness || pick.memories;
+  const wipeChats = pick.chats || chatsForced;
+  const needsPassword = pick.memories || wipeChats;
   const any = pick.closeness || pick.memories || pick.chats;
 
   const OPTIONS: { key: Part; title: string; body: string }[] = [
     { key: 'closeness', title: 'Closeness', body: `Back to New friend, nickname cleared. You grow close again from day one.` },
     { key: 'memories', title: `What ${botName} remembers`, body: `The things you told ${botName}, your check-ins and your learned texting style.` },
-    { key: 'chats', title: 'Chat history', body: 'Every message and voice note in the chat. Can’t be undone.' },
+    { key: 'chats', title: 'Chat history', body: 'Every message and voice note in the chat. Can’t be undone. Always included when you reset closeness or memories.' },
   ];
 
   const run = async () => {
     if (!any || busy || (needsPassword && !password)) return;
     setBusy(true); setMsg(null);
     try {
-      await api.post('/users/fresh-start', { ...pick, password: needsPassword ? password : undefined });
+      await api.post('/users/fresh-start', { ...pick, chats: wipeChats, password: needsPassword ? password : undefined });
       if (pick.closeness) {
         const b: any = (user as any)?.bond || {};
         updateUser({ bond: { ...b, level: 0, earnedLevel: 0, points: 0, override: null }, nickname: null } as any);
       }
       setPassword('');
-      if (pick.chats) {
+      if (wipeChats) {
         chatCache.clearAll();
         pendingReply.clearInFlight((user as any)?._id);
         pendingReply.takeOutbox((user as any)?._id); // drops anything unsent
@@ -71,11 +75,12 @@ export const FreshStartCard: React.FC<{ botName: string }> = ({ botName }) => {
       {open && (
         <div className="mt-4 space-y-2">
           {OPTIONS.map(o => (
-            <label key={o.key} className={`flex items-start gap-3 p-3 rounded-2xl cursor-pointer border transition-colors ${pick[o.key] ? 'border-md-primary/60 bg-md-primary-container/30' : 'border-md-outline-variant/30'}`}>
+            <label key={o.key} className={`flex items-start gap-3 p-3 rounded-2xl cursor-pointer border transition-colors ${(o.key === 'chats' ? wipeChats : pick[o.key]) ? 'border-md-primary/60 bg-md-primary-container/30' : 'border-md-outline-variant/30'}`}>
               <input
                 type="checkbox"
                 className="mt-1 accent-[rgb(var(--md-primary))] w-4 h-4"
-                checked={pick[o.key]}
+                checked={o.key === 'chats' ? wipeChats : pick[o.key]}
+                disabled={o.key === 'chats' && chatsForced}
                 onChange={e => setPick(p => ({ ...p, [o.key]: e.target.checked }))}
               />
               <span>
@@ -102,7 +107,7 @@ export const FreshStartCard: React.FC<{ botName: string }> = ({ botName }) => {
             <button
               onClick={run}
               disabled={!any || busy || (needsPassword && !password)}
-              className={`px-4 py-2 rounded-full text-sm flex items-center gap-2 disabled:opacity-40 ${pick.chats ? 'bg-md-error text-md-on-error' : 'bg-md-primary text-md-on-primary'}`}
+              className={`px-4 py-2 rounded-full text-sm flex items-center gap-2 disabled:opacity-40 ${wipeChats ? 'bg-md-error text-md-on-error' : 'bg-md-primary text-md-on-primary'}`}
             >
               {busy && <Loader2 size={14} className="animate-spin" />} Start fresh
             </button>

@@ -30,6 +30,8 @@ export const MemoryCard: React.FC<{ botName: string }> = ({ botName }) => {
     try { setMem((await api.get('/users/memory')).data); } catch { setMsg('Could not load. Please try again.'); }
   };
   useEffect(() => { if (open && !mem) load(); }, [open]);
+  // an import elsewhere on this screen added memories → show them
+  useEffect(() => { const on = () => { if (open) load(); else setMem(null); }; window.addEventListener('aastha:memory-changed', on); return () => window.removeEventListener('aastha:memory-changed', on); }, [open]);
 
   const run = async (key: string, fn: () => Promise<any>) => {
     setBusy(key); setMsg(null);

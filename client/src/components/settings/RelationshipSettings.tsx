@@ -6,6 +6,7 @@ import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
 import { FreshStartCard } from './FreshStartCard';
 import { MemoryCard } from './MemoryCard';
+import { MemoryTransferCard } from './MemoryTransferCard';
 
 const LEVELS = ['New friend', 'Getting to know you', 'Friend', 'Close friend', 'Bestie'];
 
@@ -320,6 +321,7 @@ export const RelationshipSettings: React.FC = () => {
       </div>
 
       <MemoryCard botName={botName} />
+      <MemoryTransferCard botName={botName} />
       <FreshStartCard botName={botName} />
     </section>
   );

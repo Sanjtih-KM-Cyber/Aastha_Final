@@ -131,6 +131,13 @@
 49am. [ ] Settings → Companion: the two cards describe today's Aastha and Aastik; the chosen one says Selected (also for Aastik).
 49an. [ ] Closeness on Grow naturally: chat until you level up (💞 toast) → Settings → Connection → the new level chip is highlighted with "now" (no re-login needed).
 49ao. [ ] Over a day of chatting, no reply ends mid-sentence (like "Some chai and"). Long replies (e.g. something heavy) still come through in full.
+49ap. [ ] Settings → Connection → Start fresh → tick only Closeness → Chat history is ticked too and can't be unticked, password asked → after it, the chat is empty and she meets you fresh.
+49aq. [ ] Turn on airplane mode, send "hi" → no empty bubble; a pill says "No internet. It'll send when you're back online." Turn airplane mode off → it sends by itself and she replies.
+49ar. [ ] If she ever can't reply: no "overwhelmed" bubble, a solid pill "couldn't reply just now" with **Try again** → tapping it gets the reply, and your message appears only once. Any red note at the top is solid (not see-through) and closes on tap.
+49as. [ ] Long-press / swipe one of YOUR messages → Reply → the bar shows "You" + the first few words. Send → your bubble shows a small quote chip (first few words + …), not the whole message. Reply to that reply → only one quote, not two.
+49at. [ ] Reply to one of HER older messages ("what did you have for dinner?") with "maggi" → she clearly answers about dinner (the quote reached her).
+49au. [ ] At night ask "what time is it for you / is it late?" → she knows it's night (right day too). After a reset, the first chats feel like a fun friend (her own takes, light teasing), not an interview of questions.
+49av. [ ] Old account: Settings → Connection → Move to another account → Export → file saved / share sheet. Sign in with another email → Import that file → "now remembers …"; What Aastha remembers shows the facts; she knows you in chat. Import again → "already knew all of that".
 49. [ ] Settings → Data & Privacy → Export: name, date of birth, city, avatar come out readable.
 
 ## 16. Crash reporting (only if `SENTRY_DSN` / `VITE_SENTRY_DSN` are set)

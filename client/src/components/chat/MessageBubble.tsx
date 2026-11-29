@@ -1,5 +1,6 @@
 import { MiniMarkdown, stripMarkdown } from '../../utils/miniMarkdown';
 import { extractProposals, proposalLabel } from '../../utils/proposals';
+import { parseReply, shortQuote } from '../../utils/replyQuote';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Copy, Reply, Sparkles, Wand2, SmilePlus } from 'lucide-react';
@@ -267,9 +268,12 @@ const MessageBubbleInner: React.FC<MessageBubbleProps> = ({
   };
 
   // Parse Content for Proposals
-  const { cleanText: visibleContent, proposals } = useMemo(() => {
-      if (isUser) return { cleanText: content, proposals: [] };
-      return extractProposals(content, !!isStreaming);
+  // A reply shows its quote as a small chip, first few words only, like WhatsApp (owner, 2026-11-29)
+  const { cleanText: visibleContent, proposals, reply } = useMemo(() => {
+      const r = parseReply(content);
+      const text = r ? r.body : content;
+      if (isUser) return { cleanText: text, proposals: [] as ReturnType<typeof extractProposals>['proposals'], reply: r };
+      return { ...extractProposals(text, !!isStreaming), reply: r };
   }, [content, isUser, isStreaming]);
 
   const isThinking = isStreaming && (!visibleContent || visibleContent.length === 0);
@@ -483,6 +487,12 @@ const MessageBubbleInner: React.FC<MessageBubbleProps> = ({
                 </p>
               )}
             </details>
+          )}
+          {reply && (
+            <div className="mb-1.5 -mx-1 px-2.5 py-1.5 rounded-xl bg-black/20 border-l-2 border-md-primary/70 text-xs max-w-full overflow-hidden">
+              <span className="block text-[11px] font-medium text-md-primary">{!reply.who ? 'Reply' : /^(myself|me)$/i.test(reply.who) ? 'You' : reply.who}</span>
+              <span className="block truncate opacity-75">{shortQuote(reply.quote)}</span>
+            </div>
           )}
           {isThinking ? (
             <div className="flex items-center gap-3 h-6">

@@ -3,7 +3,7 @@ import {
   Send, Menu, Headphones, AlertCircle, Smile, 
   Mic, MicOff, X, Search, Image as ImageIcon, Plus, Camera,
   ShieldAlert, Loader2, ChevronDown, Reply, Check, ArrowDown,
-  UserPlus, Play, Pause, Lock, Zap, Leaf, AudioLines, Trash2
+  UserPlus, Play, Pause, Lock, Zap, Leaf, AudioLines, Trash2, WifiOff
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import EmojiPicker, { Theme, EmojiStyle } from 'emoji-picker-react';
@@ -25,6 +25,7 @@ import { useSpecular } from '../../design/LiquidGlass';
 import { useStreamingChat, StreamHttpError } from '../../hooks/useStreamingChat';
 import { planLabel } from '../../utils/plan';
 import { deviceTimeZone } from '../../utils/timeZone';
+import { makeReply, stripReply, shortQuote } from '../../utils/replyQuote';
 import { useVoiceRecorder, formatClock } from '../../hooks/useVoiceRecorder';
 import { SettingsPanel } from '../settings/SettingsPanel';
 import { Capacitor } from '@capacitor/core';
@@ -128,7 +129,11 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
   const [countdownNum, setCountdownNum] = useState(3);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   
-  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [replyingTo, setReplyingTo] = useState<{ text: string; who: string } | null>(null);
+  // A message that didn't get a reply (no internet / every AI busy): a small pill with "Try again" instead of an
+  // empty bubble (owner, 2026-11-29). `queued` = no internet when sending, it goes out by itself once back online.
+  const [failedSend, setFailedSend] = useState<{ text: string; images: string[]; reason: 'offline' | 'busy' | 'lost'; queued?: boolean } | null>(null);
+  const lastSentRef = useRef<{ text: string; images: string[] } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -382,6 +387,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                   if (state !== 'no') {
                       found = true;
                       pendingReply.clearInFlight(uid);
+                      setFailedSend(null);
                       mergeWithServer(history);
                       // drop the half-written bubble of that reply (the saved one replaces it)
                       setMessages(prev => prev.filter(m => !(m.role === 'assistant' && String(m.id || '').startsWith('temp-')
@@ -394,7 +400,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
           }
           if (!found && mountedRef.current) {
               setMessages(prev => prev.filter(m => !(m.role === 'assistant' && String(m.id || '').startsWith('temp-') && !m.content)));
-              setError(`${botName} couldn't finish that reply. Send it again?`);
+              const p = pendingReply.getInFlight(uid, 0); // (expired by now, read the text anyway)
+              setFailedSend(f => f || { text: p?.text || lastSentRef.current?.text || '', images: [], reason: 'lost' });
           }
       } finally {
           recoveringRef.current = false;
@@ -429,10 +436,30 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
   // This device follows the account's "hide notification text" choice (services/notifications.ts)
   useEffect(() => { if (user) setPrivateNotificationsLocal(!!(user as any).privateNotifications); }, [(user as any)?.privateNotifications, !!user]);
 
+  // Back online → send what waited, and fetch any reply we missed
+  const onOnlineRef = useRef<() => void>(() => {});
+  onOnlineRef.current = () => { if (!user) return; sendOutbox(); recoverReply(); };
+  useEffect(() => {
+      const on = () => onOnlineRef.current();
+      window.addEventListener('online', on);
+      return () => window.removeEventListener('online', on);
+  }, []);
+
+  const retryFailed = () => {
+      const f = failedSend;
+      if (!f || !f.text.trim() && !f.images.length) return;
+      setFailedSend(null);
+      const tempBotId = `temp-${Date.now()}`;
+      setMessages(prev => [...prev, { role: 'assistant', content: '', timestamp: Date.now(), id: tempBotId }]);
+      callChatAPI(f.text, f.images, null, false, tempBotId, false);
+  };
+
   // Messages typed but never sent because the app was closed during the 6 s pause → send them now.
   const sendOutbox = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return; // still offline: keep them
       const texts = pendingReply.takeOutbox((user as any)?._id);
       if (!texts.length) return;
+      setFailedSend(null);
       const tempBotId = `temp-${Date.now()}`;
       setMessages(prev => [...prev, { role: 'assistant', content: '', timestamp: Date.now(), id: tempBotId }]);
       callChatAPI(texts.join('\n'), [], null, false, tempBotId, false);
@@ -839,7 +866,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
 
 
   const copyToClipboard = (text: string) => {
-    const clean = String(text || '').replace(/^> Replying to: "[\s\S]*?"\n\n/, ''); // don't copy the quote header
+    const clean = stripReply(String(text || '')); // don't copy the quote header
     const done = () => toast.success('Copied', { duration: 1500, style: { borderRadius: '999px', background: 'rgb(var(--md-surface-container-high))', color: 'rgb(var(--md-on-surface))' } });
     if (navigator.clipboard?.writeText) navigator.clipboard.writeText(clean).then(done).catch(() => {});
     else {
@@ -849,7 +876,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
     }
   };
   
-  const handleReply = (content: string) => { setReplyingTo(content); textareaRef.current?.focus(); };
+  // Reply to a message: quote only that message's own text (never the quote inside it), who wrote it goes along
+  const handleReply = (content: string, role?: string) => {
+      const text = stripReply(content).replace(/<proposal\b[^>]*>/gi, '').trim();
+      if (!text) return;
+      setReplyingTo({ text, who: role === 'user' ? 'myself' : botName });
+      textareaRef.current?.focus();
+  };
 
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const items = e.clipboardData.items;
@@ -916,6 +949,20 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
       let gotSaved = false;
       userStoppedRef.current = false;
       const uid = (user as any)?._id;
+      let gotText = false;
+      lastSentRef.current = { text: finalText, images };
+      setFailedSend(null);
+      // No internet: don't start a request that can only fail (it left an empty bubble). Text waits in the outbox
+      // and goes out by itself when the phone is back online; a photo / voice note gets "Try again".
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setMessages(prev => prev.filter(m => m.id !== tempBotId));
+          const canQueue = !images.length && !audioBase64 && !isPermissionGrant && !!finalText.trim();
+          if (canQueue) pendingReply.setOutbox(uid, [...pendingReply.takeOutbox(uid), finalText]);
+          setFailedSend({ text: finalText, images, reason: 'offline', queued: canQueue });
+          setIsTyping(false);
+          settleStatus();
+          return;
+      }
       // Remember it until the reply is saved: if the connection drops or the app closes, recoverReply() finds it.
       // Voice notes / photos are saved under other text, so they're matched by time instead ('').
       pendingReply.markInFlight(uid, audioBase64 || images.length ? '' : finalText);
@@ -931,9 +978,11 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
           userLocalHour: new Date().getHours(),
           thinkingMode: !!(user as any)?.thinkingMode,
           timeZone: deviceTimeZone(), // check-ins + "today" follow the user's own clock
-          tempId: tempId
+          tempId: tempId,
+          caps: ['unavailable'], // this app shows "Try again" instead of a canned apology
       }, {
           onContent: (raw) => {
+              if (raw.trim()) gotText = true;
               const cleanContent = processMagicTags(raw);
               setMessages(prev => {
                   const index = prev.findIndex(m => m.id === tempBotId);
@@ -951,6 +1000,12 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                   if (data.level === 'crisis') window.dispatchEvent(new Event('aastha:reach-out-refresh'));
               }
               if (data.type === 'error' && data.message) setError(String(data.message));
+              // Every AI was busy: no empty bubble and no fake apology, a "Try again" pill (your message is saved)
+              if (data.type === 'unavailable') {
+                  pendingReply.clearInFlight(uid);
+                  setMessages(prev => prev.filter(m => m.id !== tempBotId));
+                  setFailedSend({ text: finalText, images, reason: 'busy' });
+              }
               // The reply was cut off on the server and trimmed to its last full sentence: show that version
               // (keep any tool tags the brain appended, they are not part of the text)
               if (data.type === 'final' && typeof data.content === 'string') {
@@ -1079,12 +1134,20 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                   if (err.status === 401) { setError("Session expired. Please login again."); return; }
                   console.error(err);
                   setMessages(prev => prev.filter(m => m.id !== tempBotId));
+                  // Server down / waking up (5xx, 408): the "Try again" pill, which really resends (owner, 2026-11-29:
+                  // the red note did nothing when tapped). Limits and other refusals keep their own message.
+                  if (err.status >= 500 || err.status === 408) { setFailedSend({ text: finalText, images, reason: 'busy' }); return; }
                   setError(err?.message || `${botName} is unreachable.`);
                   return;
               }
               // Network dropped (app in the background, signal lost): the server keeps going and saves the reply.
               // Keep the half-written bubble and fetch the finished reply instead of showing an error.
               console.warn('Reply stream dropped, recovering from history', err);
+              if (!gotText) {
+                  // nothing arrived: no empty bubble, say what's wrong (it still shows up if the server got it)
+                  setMessages(prev => prev.filter(m => m.id !== tempBotId));
+                  setFailedSend({ text: finalText, images, reason: navigator.onLine === false ? 'offline' : 'lost' });
+              }
               setTimeout(() => recoverReply(), 0);
           },
           onAbort: () => {
@@ -1118,7 +1181,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
 
     // Construct UI Message
     let finalContent = textToSend;
-    if (replyingTo) { finalContent = `> Replying to: "${replyingTo}"\n\n${textToSend}`; setReplyingTo(null); }
+    if (replyingTo) { finalContent = makeReply(replyingTo.text, replyingTo.who, textToSend); setReplyingTo(null); }
     if (attachedImage || overrideImage) { finalContent = `[Image Attached] ${finalContent}`; }
     if (audioBlob) { finalContent = `[Voice Note]`; }
 
@@ -1387,6 +1450,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
               if (currentMatch && currentMatch.msgId === safeId) currentMatchIndexInMessage = currentMatch.matchIndex;
           }
           const isCurrentlyStreaming = isTyping && msg.role === 'assistant' && idx === messages.length - 1;
+          // An empty reply bubble that isn't being written (dropped connection, old cache) is never shown
+          if (msg.role === 'assistant' && !isCurrentlyStreaming && !String(msg.content || '').trim() && !msg.voice_note && !msg.gif && !msg.isThinking) return null;
 
           return (
              <React.Fragment key={domId}>
@@ -1414,7 +1479,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                         cloneName={cloneName || undefined}
                         isDeepThinking={msg.isThinking}
                         mood={currentMood}
-                        onReply={() => handleReply(msg.content)} 
+                        onReply={() => handleReply(msg.content, msg.role)} 
                         onCopy={copyToClipboard}
                         onOpenWidget={onOpenWidget}
                         searchQuery={searchQuery}
@@ -1679,7 +1744,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
       <AnimatePresence>{error && (
         // wrapper centres it, framer-motion's y animation would overwrite a -translate-x-1/2 transform
         <div className="absolute inset-x-0 top-24 z-40 flex justify-center px-3 pointer-events-none">
-          <motion.div role="alert" initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} className="pointer-events-auto bg-md-error/15 border border-md-error/30 px-4 py-2 rounded-full flex items-center gap-3 text-md-error text-sm shadow-xl cursor-pointer" onClick={() => setError(null)}><AlertCircle size={16} /> {error}</motion.div>
+          <motion.div role="alert" initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} className="pointer-events-auto bg-md-error-container text-md-on-error-container border border-md-error/40 px-4 py-2 rounded-full flex items-center gap-3 text-sm shadow-xl cursor-pointer max-w-[92vw]" onClick={() => setError(null)}><AlertCircle size={16} className="shrink-0" /> <span className="truncate">{error}</span><X size={14} className="shrink-0 opacity-70" aria-label="Dismiss" /></motion.div>
         </div>
       )}</AnimatePresence>
 
@@ -1719,9 +1784,23 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
       <div ref={inputBarRef} className={`chat-input-bar absolute bottom-0 left-0 right-0 md:left-[var(--sidebar-space,20rem)] md:transition-[left] md:duration-300 w-full pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))] pt-2 z-30 max-w-[700px] mx-auto pointer-events-none [&>*]:pointer-events-auto ${isMobile ? 'pb-[calc(5.5rem+env(safe-area-inset-bottom))]' : 'md:pb-6 bg-none'}`}>
           <div className="flex flex-col gap-2">
              <AnimatePresence>
+                 {failedSend && (
+                     <motion.div role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className={`self-center max-w-[95%] bg-md-surface-container-high border border-md-outline-variant/40 rounded-full pl-4 pr-1.5 py-1.5 flex items-center gap-2 text-xs text-md-on-surface shadow-lg ${!isLowPowerMode ? 'backdrop-blur-xl' : ''}`}>
+                         {failedSend.reason === 'offline' ? <WifiOff size={14} className="text-md-error shrink-0" /> : <AlertCircle size={14} className="text-md-error shrink-0" />}
+                         <span className="truncate">
+                             {failedSend.reason === 'offline'
+                                 ? (failedSend.queued ? "No internet. It'll send when you're back online." : 'No internet connection.')
+                                 : failedSend.reason === 'busy' ? `${botName} couldn't reply just now.` : 'The connection dropped before the reply came.'}
+                         </span>
+                         {!failedSend.queued && (failedSend.text.trim() || failedSend.images.length > 0) && (
+                             <button onClick={retryFailed} className="shrink-0 px-3 py-1 rounded-full bg-md-primary text-md-on-primary font-medium">Try again</button>
+                         )}
+                         <button onClick={() => setFailedSend(null)} aria-label="Dismiss" className="shrink-0 p-1 rounded-full text-md-on-surface-variant hover:bg-md-on-surface/10"><X size={14} /></button>
+                     </motion.div>
+                 )}
                  {replyingTo && (
                      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className={`self-center w-[95%] bg-black/60 border border-white/10 rounded-t-2xl border-b-0 p-3 flex justify-between items-center text-xs text-white/70 shadow-lg ${!isLowPowerMode ? 'backdrop-blur-xl' : ''}`}>
-                         <div className="flex items-center gap-2 truncate"><Reply size={12} className="text-white/40" /><span className="italic truncate max-w-[200px]">"{replyingTo}"</span></div>
+                         <div className="flex items-center gap-2 truncate"><Reply size={12} className="text-white/40" /><span className="truncate max-w-[240px]"><span className="text-md-primary not-italic mr-1">{replyingTo.who === 'myself' ? 'You' : replyingTo.who}</span><span className="italic">{shortQuote(replyingTo.text, 60)}</span></span></div>
                          <button onClick={() => setReplyingTo(null)} className="hover:text-white"><X size={14} /></button>
                      </motion.div>
                  )}

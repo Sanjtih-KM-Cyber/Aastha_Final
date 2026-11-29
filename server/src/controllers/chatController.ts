@@ -21,7 +21,8 @@ import { captureError } from '../monitoring';
 import { describeRecentReactions, setReaction, isAllowedReaction } from '../services/reactions';
 import { followUpPromptLine, followUpsAroundNow, markFollowUps } from '../services/reachOut';
 import { cleanTimeZone } from '../utils/timeZone';
-import { describeGap, KEEP_AFTER_LONG_GAP } from '../services/timeGap';
+import { describeGap, describeNow, KEEP_AFTER_LONG_GAP } from '../services/timeGap';
+import { repliesForModel } from '../services/replyQuote';
 import { openQuotaWindow, quotaResetsAt } from '../utils/dailyReset';
 import { createHumanizer, humanize, trimToLastSentence } from '../services/humanize';
 import { suggestReplies, makeNickname, nicknamePromptLine, nudgeInstruction, NudgeReason } from '../services/companionExtras';
@@ -66,7 +67,9 @@ export const sanitizeForTraining = (text: string, userName: string): string => {
 export const chatWithAI = async (req: AuthRequest, res: Response) => {
   if (!req.user) return (res as any).status(401).json({ message: 'Unauthorized' });
 
-  let { message, images, image, forceReply, audio, isVoiceMode, userLocalTime, userLocalHour, tempId, thinkingMode, timeZone } = (req as any).body;
+  let { message, images, image, forceReply, audio, isVoiceMode, userLocalTime, userLocalHour, tempId, thinkingMode, timeZone, caps } = (req as any).body;
+  // newer apps handle {type:'unavailable'} (a retry button) instead of a canned apology bubble
+  const canRetry = Array.isArray(caps) && caps.includes('unavailable');
   if (!images && image) images = [image];
 
   const userName = req.user.name;
@@ -179,7 +182,13 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // =================================================================================
     // 2. SUBCONSCIOUS (The Brain)
     // =================================================================================
-    const recentMessages = await getRecentMessages(userId, 20);
+    const savedRecent = await getRecentMessages(userId, 20);
+    // A retry of a message that is already saved without a reply (she couldn't answer, or the connection died before
+    // she did): don't save it twice and don't show it to her twice (owner, 2026-11-29).
+    const lastSaved: any = savedRecent[savedRecent.length - 1];
+    const isRetry = !!lastSaved && lastSaved.role === 'user' && typeof message === 'string' && !!message.trim() && !audio && !(images && images.length)
+        && Date.now() - new Date(lastSaved.timestamp).getTime() < 30 * 60_000 && decrypt(lastSaved.content || '').trim() === message.trim();
+    const recentMessages = isRetry ? savedRecent.slice(0, -1) : savedRecent;
     // Time sense: how long since the last message (services/timeGap.ts), on the user's own clock
     const timeGap = describeGap(recentMessages[recentMessages.length - 1]?.timestamp, new Date(), cleanTimeZone(timeZone) || (user as any).timeZone);
 
@@ -239,7 +248,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
         subconscious = defaultBrain(user.moodStatus);
     } else {
         // NORMAL PATH: ASK BRAIN
-        const brainHistory: ChatMessage[] = [...historyWindow, { role: 'user', content: newUserMsgContent }];
+        const brainHistory: ChatMessage[] = repliesForModel([...historyWindow, { role: 'user', content: newUserMsgContent }]);
         subconscious = await generateSubconscious(brainHistory, userContextString, forceReply);
     }
 
@@ -269,7 +278,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
         (res as any).end();
 
         // Save User Message Only
-        await appendMessages(userId, [
+        if (!isRetry) await appendMessages(userId, [
             { role: 'user', content: encrypt(typeof newUserMsgContent === 'string' ? newUserMsgContent : '[Multimedia]'), voice_note: userVoiceUrl }
         ]);
         return;
@@ -303,6 +312,9 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
         ? nicknamePromptLine(nick.value, !!nick.announced, isAastik ? 'aastik' : 'aastha') : '';
     if (nicknameLine && !nick.announced) User.updateOne({ _id: user._id }, { $set: { 'nickname.announced': true } }).catch(() => {});
 
+    // Their clock, from their time zone (the app's string is only a fallback when we don't know the zone yet)
+    const knownTz = cleanTimeZone(timeZone) || cleanTimeZone((user as any).timeZone);
+    const nowLine = knownTz ? describeNow(new Date(), knownTz) : describeTime(userLocalTime, typeof userLocalHour === 'number' ? userLocalHour : undefined);
     let systemPrompt = buildCompanionPrompt({
         persona: isAastik ? 'aastik' : 'aastha',
         userName: userName || 'Friend',
@@ -310,7 +322,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
         innerNote: subconscious.internal_monologue || undefined,
         facts: userFacts.slice(-25),
         summary: decryptedSummary || undefined,
-        timeContext: describeTime(userLocalTime, typeof userLocalHour === 'number' ? userLocalHour : undefined),
+        timeContext: nowLine,
         gapLine: timeGap.line,
         ageContext: describeAge(user.dateOfBirth),
         isVoiceMode: !!isVoiceMode,
@@ -348,7 +360,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
             innerNote: subconscious.internal_monologue || undefined,
             facts: userFacts.slice(-25),
             summary: decryptedSummary || undefined,
-            timeContext: describeTime(userLocalTime, typeof userLocalHour === 'number' ? userLocalHour : undefined),
+            timeContext: nowLine,
             gapLine: timeGap.line,
             ageContext: describeAge(user.dateOfBirth),
             voiceAvailable,
@@ -394,7 +406,8 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
             // The model copies its own past texts: feed it CLEANED versions of its earlier replies (the stored chat is unchanged)
             ? { ...m, content: humanize(m.content) } : m));
     // After a long gap only the last few old messages go in, so a stale thread doesn't steer the reply
-    const generationHistory: ChatMessage[] = [...(timeGap.trim ? baseHistory.slice(-KEEP_AFTER_LONG_GAP) : baseHistory), { role: 'user', content: newUserMsgContent }];
+    // Replies to a message become a clear "[Replying to …]" note for the model (services/replyQuote.ts)
+    const generationHistory: ChatMessage[] = repliesForModel([...(timeGap.trim ? baseHistory.slice(-KEEP_AFTER_LONG_GAP) : baseHistory), { role: 'user', content: newUserMsgContent }]);
 
     const sendContent = (text: string) => (res as any).write(`data: ${JSON.stringify({ content: text })}\n\n`);
     if (think) (res as any).write(`data: ${JSON.stringify({ type: 'thinking_start' })}\n\n`);
@@ -532,16 +545,26 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     const dbContent = fullTextResponse.replace(/\[STYLE:.*?\]/g, '').replace(/\[TTS:.*?\]/g, '').trim();
 
     // CRITICAL FIX: Do not save empty messages
+    const userRow = { role: 'user' as const, content: encrypt(typeof newUserMsgContent === 'string' ? newUserMsgContent : '[Multimedia]'), voice_note: userVoiceUrl };
     if (!dbContent && !savedAudioUrl) {
-         console.warn("Generation yielded empty content. Skipping DB save to prevent crash.");
-         (res as any).write(`data: ${JSON.stringify({ content: " I'm a little overwhelmed right now 😅 give me a minute and say that again?" })}\n\n`);
+         console.warn("Generation yielded empty content (every AI provider busy).");
+         // Keep THEIR message (it was lost before, so the next message had no context) and tell the app to offer a
+         // retry. The retry is recognised above (isRetry) and not saved twice (owner, 2026-11-29).
+         if (!isRetry && typeof newUserMsgContent === 'string' && newUserMsgContent.trim()) {
+             const [u] = await appendMessages(userId, [userRow]).catch(() => [] as any[]);
+             if (u) (res as any).write(`data: ${JSON.stringify({ type: 'saved', userId: String(u._id || ''), assistantId: '' })}\n\n`);
+         }
+         if (canRetry) (res as any).write(`data: ${JSON.stringify({ type: 'unavailable' })}\n\n`);
+         else (res as any).write(`data: ${JSON.stringify({ content: " I'm a little overwhelmed right now 😅 give me a minute and say that again?" })}\n\n`);
     } else {
         const saved = await appendMessages(userId, [
-            { role: 'user', content: encrypt(typeof newUserMsgContent === 'string' ? newUserMsgContent : '[Multimedia]'), voice_note: userVoiceUrl },
+            ...(isRetry ? [] : [userRow]),
             { role: 'assistant', content: encrypt(dbContent || "[...]"), voice_note: savedAudioUrl, ...(useClone ? { isClone: true } : {}), ...(gif ? { gif } : {}) },
         ]);
+        const savedUser: any = isRetry ? lastSaved : saved[0];
+        const savedBot: any = saved[saved.length - 1];
         // Real ids → the app can attach reactions to this reply (7.4)
-        (res as any).write(`data: ${JSON.stringify({ type: 'saved', userId: String(saved[0]?._id || ''), assistantId: String(saved[1]?._id || '') })}\n\n`);
+        (res as any).write(`data: ${JSON.stringify({ type: 'saved', userId: String(savedUser?._id || ''), assistantId: String(savedBot?._id || '') })}\n\n`);
         // Asked about it in chat → no separate check-in notification
         if (followUpLine) await markFollowUps(userId, aroundNow.slice(0, 2).map((f: any) => f._id), 'asked').catch(() => {});
 
@@ -682,6 +705,7 @@ const writeNudge = async (user: any, recent: any[], last: any, reason: NudgeReas
     const history = recent.slice(-8).map((m: any) => ({ role: m.role === 'assistant' ? 'assistant' as const : 'user' as const, content: decrypt(m.content || '').slice(0, 600) }));
     const system = `${PERSONA_VOICE[isAastik ? 'aastik' : 'aastha'].trim()}
 You're texting your friend ${String(user.name || '').split(' ')[0] || 'them'}. Write like a real friend texting: short, natural, no assistant filler, at most one emoji and only if they use them. Reply in the language and script they use.${effectiveLevel(user.bond) >= 4 && nick.value && !nick.off ? ` You sometimes call them "${nick.value}".` : ''}
+It's ${describeNow(new Date(), user.timeZone)} for them right now.
 ${nudgeInstruction(reason, last.userReaction)}`;
     const text = (await completeChat([{ role: 'system', content: system }, ...history], { task: 'chat', temperature: 0.9, maxTokens: 120 }))
         .replace(/<[^>]+>/g, '').replace(/\[[A-Z]+:[^\]]*\]/g, '').trim().slice(0, 300);

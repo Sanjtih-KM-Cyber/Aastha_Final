@@ -18,6 +18,7 @@ import VoiceNote from '../models/VoiceNote';
 import { maybeWriteLetter, nextLetterAt } from '../services/weeklyLetter';
 import { getNotifCopy } from '../services/notifCopy';
 import { readMemory, editFact, setSummary, dismissFollowUp, EditResult } from '../services/memoryEditor';
+import { exportMemory, importMemory } from '../services/memoryTransfer';
 import { upcomingCheckIns } from '../services/reachOut';
 import { getMoodInsights } from '../services/moodInsights';
 import { toPublicPerson } from '../services/detectiveService';
@@ -273,11 +274,14 @@ export const verifyAccountPassword = async (req: AuthRequest, res: Response) => 
  *  - memories:  facts, summary, check-in follow-ups, learned texting style, old lore / open loops / mirror
  *  - chats:     every chat message + voice note (yours and hers)
  * Memories and chats can't be undone → the account password is required for them (same lockout as the app lock).
+ * Resetting closeness or memories ALWAYS clears the chats too (owner, 2026-11-29: "if reset, old chats should be
+ * deleted too"): the old messages are in her history and would bring everything straight back.
  */
 export const freshStart = async (req: AuthRequest, res: Response) => {
   if (!req.user) return (res as any).status(401).json({ message: 'Unauthorized' });
   const b: any = (req as any).body || {};
-  const closeness = b.closeness === true, memories = b.memories === true, chats = b.chats === true;
+  const closeness = b.closeness === true, memories = b.memories === true;
+  const chats = b.chats === true || closeness || memories;
   if (!closeness && !memories && !chats) return (res as any).status(400).json({ message: 'Pick at least one thing to reset.' });
   const id = String(req.user._id);
   if (memories || chats) {
@@ -348,6 +352,33 @@ export const dismissMemoryFollowUp = async (req: AuthRequest, res: Response) => 
   const r = await dismissFollowUp(req.user._id, String((req as any).params?.id || ''));
   if (memoryReply(res, r)) return;
   (res as any).json(await readMemory(req.user._id));
+};
+
+// Move what Aastha knows to another account (services/memoryTransfer.ts)
+// GET  /api/users/memory/export → the JSON file (same 3-an-hour limit as the full export)
+// POST /api/users/memory/import { file } → merged into this account
+export const exportMemoryFile = async (req: AuthRequest, res: Response) => {
+  if (!req.user) return (res as any).status(401).json({ message: 'Unauthorized' });
+  const uid = String(req.user._id);
+  const now = Date.now();
+  const recent = (exportLog.get(uid) || []).filter((t) => now - t < 3_600_000);
+  if (recent.length >= EXPORT_LIMIT_PER_HOUR) return (res as any).status(429).json({ message: 'You can export 3 times an hour. Please try again a bit later.' });
+  exportLog.set(uid, [...recent, now]);
+  const data = await exportMemory(req.user._id);
+  if (!data) return (res as any).status(404).json({ message: 'Not found.' });
+  (res as any).setHeader('Cache-Control', 'no-store');
+  (res as any).json(data);
+};
+
+export const importMemoryFile = async (req: AuthRequest, res: Response) => {
+  if (!req.user) return (res as any).status(401).json({ message: 'Unauthorized' });
+  const r = await importMemory(req.user._id, (req as any).body?.file);
+  if (!r.ok) {
+    if (r.reason === 'invalid') return (res as any).status(400).json({ message: "That isn't a memory file from Aastha." });
+    if (r.reason === 'empty') return (res as any).status(200).json({ ok: true, facts: 0, followUps: 0, summary: false, closeness: null, nothingNew: true });
+    return (res as any).status(404).json({ message: 'Not found.' });
+  }
+  (res as any).json(r);
 };
 
 // Weekly letter (services/weeklyLetter.ts)

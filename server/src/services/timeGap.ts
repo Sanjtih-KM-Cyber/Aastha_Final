@@ -29,6 +29,19 @@ const human = (ms: number) => {
   return d < 14 ? `${d} days` : d < 60 ? `${Math.round(d / 7)} weeks` : 'a long time';
 };
 
+/**
+ * The user's time right now, worked out on the server from their time zone (owner, 2026-11-29: "it's telling the
+ * wrong time"). The app's own time string is only a fallback: it was missing on messages sent later (outbox,
+ * follow-ups) and the model then guessed. e.g. "Saturday 29 November, 10:15 PM (night)".
+ */
+export const describeNow = (now: Date, timeZone?: string): string => {
+  const tz = tzOrDefault(timeZone);
+  const day = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: tz }).replace(',', '');
+  const time = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: tz });
+  const part = partOfDay(hourIn(now, tz));
+  return `${day}, ${time} (${part === 'night' ? 'late night, keep it calm and unhurried' : part})`;
+};
+
 export interface GapInfo { line?: string; gapMs: number; trim: boolean }
 
 export const describeGap = (last: Date | string | number | undefined, now: Date, timeZone?: string): GapInfo => {

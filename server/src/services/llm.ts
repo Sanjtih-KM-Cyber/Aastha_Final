@@ -39,6 +39,8 @@ export const MODEL_CHAINS: Record<Task, string[]> = {
     'llama-3.3-70b-versatile',
     'qwen/qwen3-32b',
     'meta-llama/llama-4-maverick-17b-128e-instruct',
+    // last Groq resort before Gemini (owner, 2026-11-29: "too many 'I'm unavailable'"): a different daily quota
+    'openai/gpt-oss-120b',
   ]),
   // Messages that contain images.
   vision: list(process.env.AI_VISION_MODELS, [
@@ -52,7 +54,11 @@ export const MODEL_CHAINS: Record<Task, string[]> = {
 };
 
 const GEMINI_FALLBACK_MODEL = process.env.AI_GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash';
-const MAX_ATTEMPTS = 4; // total provider calls per request before giving up
+// Total provider calls per request before giving up. Failed calls are fast (a 429 answers at once), so trying more
+// models / keys costs little and saves a "she's unavailable" (was 4, 2026-11-29).
+export const MAX_ATTEMPTS = 7;
+// If everything is cooling down but one comes back within this long, wait for it once instead of giving up
+const SHORT_WAIT_MS = 6_000;
 
 const groqKeys = list(process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY, []);
 const geminiKeys = list(process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || process.env.API_KEY, []);
@@ -348,6 +354,21 @@ const plan = (task: Task, messages: LlmMessage[]): Attempt[] => {
   return [...groqAttempts.slice(0, MAX_ATTEMPTS - geminiAttempts.length), ...geminiAttempts];
 };
 
+/** ms until the soonest cooling (key, model) pair of this task is usable again, or null if none is cooling. */
+const soonestRecovery = (task: Task, messages: LlmMessage[]): number | null => {
+  const effective: Task = task === 'chat' && hasImages(messages) ? 'vision' : task;
+  const models = new Set(MODEL_CHAINS[effective]);
+  let best: number | null = null;
+  const t = now();
+  for (const [k, until] of cooldownUntil) {
+    const model = k.slice(k.indexOf('|') + 1);
+    if (!models.has(model) || until <= t) continue;
+    if (best === null || until - t < best) best = until - t;
+  }
+  return best;
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 export class LlmUnavailableError extends Error {
   constructor() {
     super('All AI providers are busy or unavailable');
@@ -363,6 +384,12 @@ export async function* streamChat(
   messages: LlmMessage[],
   opts: CallOpts & { task?: Task } = {}
 ): AsyncGenerator<string> {
+  for (let pass = 0; pass < 2; pass++) {
+  if (pass === 1) {
+    const wait = soonestRecovery(opts.task || 'chat', messages);
+    if (wait === null || wait > SHORT_WAIT_MS) break;
+    await sleep(wait + 50);
+  }
   const attempts = plan(opts.task || 'chat', messages);
   for (const a of attempts) {
     const stripper = createThinkStripper();
@@ -396,18 +423,26 @@ export async function* streamChat(
       }
     }
   }
+  }
   throw new LlmUnavailableError();
 }
 
 /** Non-streaming completion (JSON tasks, summaries). */
 export const completeChat = async (messages: LlmMessage[], opts: CallOpts & { task?: Task } = {}): Promise<string> => {
-  for (const a of plan(opts.task || 'chat', messages)) {
-    try {
-      const raw = await adapters[a.provider].complete(a.model, a.keyIdx, messages, { ...opts, onReasoning: undefined });
-      const text = raw.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-      if (text) return text;
-    } catch (err) {
-      recordFailure(a.keyIdx, a.model, err);
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass === 1) {
+      const wait = soonestRecovery(opts.task || 'chat', messages);
+      if (wait === null || wait > SHORT_WAIT_MS) break;
+      await sleep(wait + 50);
+    }
+    for (const a of plan(opts.task || 'chat', messages)) {
+      try {
+        const raw = await adapters[a.provider].complete(a.model, a.keyIdx, messages, { ...opts, onReasoning: undefined });
+        const text = raw.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+        if (text) return text;
+      } catch (err) {
+        recordFailure(a.keyIdx, a.model, err);
+      }
     }
   }
   throw new LlmUnavailableError();
