@@ -336,6 +336,21 @@ const IST = (iso: string) => new Date(new Date(iso).getTime() - 330 * 60_000); /
     && Math.round((new Date(afterPay.customPlan.expiresAt).getTime() - Date.now()) / 86_400_000) === 30 && afterPay.paymentHistory.some((p: any) => p.status === 'success_pro_max' && p.amount === 31100), ok.body);
   check('pro max verify: the same payment can\'t be used twice', (await pay(o.body.orderId)).status === 409);
   payc._setRazorpayForTest(null);
+
+  // ---------------- 2026-11-29: donated training data is scrubbed, linked to a donor hash, and deletable ----------------
+  const td = require(`${SRV}/services/trainingData`);
+  const TL = require(`${SRV}/models/TrainingLog`).default;
+  const scrubbed = td.scrubForTraining('hey Mira, call me on +91 98765 43210 or mira.rao@gmail.com, otp 482913, see https://x.com/a @mira_r. Riya said hi', ['Mira Rao', 'Mira', 'Riya']);
+  check('training scrub: names, phone, email, link, OTP, handle all removed', !/Mira|Riya|98765|gmail|482913|x\.com|@mira/i.test(scrubbed) && /<NAME>/.test(scrubbed) && /<PHONE>/.test(scrubbed) && /<EMAIL>/.test(scrubbed), scrubbed);
+  check('training scrub: a name inside another word is left alone', td.scrubForTraining('Amira is here', ['Mira']) === 'Amira is here');
+  const dn = await mkUser({ isDataDonationOn: true });
+  await td.donatePair(dn, 'I am Mira and my number is 9876543210', 'hey you!');
+  const pair: any = await TL.findOne({ donor: td.donorKey(dn._id) });
+  check('donated pair: linked by donor hash (not the user id), scrubbed', !!pair && pair.donor !== String(dn._id) && !/Mira|9876543210/.test(pair.input), pair?.input);
+  const authc = require(`${SRV}/controllers/authController`);
+  const tres: any = { status() { return tres; }, json() {} };
+  await authc.toggleDataDonation({ user: dn, body: { isDataDonationOn: false } } as any, tres);
+  check('donation turned off → their donated pairs are deleted', (await TL.countDocuments({ donor: td.donorKey(dn._id) })) === 0);
   await mongoose.disconnect();
   await mongod.stop();
   console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`);

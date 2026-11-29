@@ -143,8 +143,22 @@ export const RelationshipSettings: React.FC = () => {
           <h4 className="text-md-on-surface font-medium flex items-center gap-2"><Heart size={16} className="text-pink-300" /> Closeness</h4>
           {status('closeness')}
         </div>
+        <p className="text-xs text-md-on-surface-variant mb-2">
+          {botName}'s personality is there from the first message, and you get closer the more you talk: more shared history, more teasing, a nickname at Bestie.
+        </p>
+        {/* What's actually in use: your pick wins over what you've earned (2026-11-29: a manual pick still said "You've reached <old level>") */}
         <p className="text-xs text-md-on-surface-variant mb-4">
-          {botName}'s personality is there from the first message, and you get closer the more you talk: more shared history, more teasing, a nickname at Bestie. You've reached <span className="text-md-on-surface">{LEVELS[earned]}</span>.
+          {override !== null ? (
+            <>You chose <span className="text-md-on-surface">{LEVELS[override]}</span>, so that's how {botName} talks to you now. By chatting you've reached {LEVELS[earned]}; pick Grow naturally to go back to that.</>
+          ) : (
+            <>
+              You've reached <span className="text-md-on-surface">{LEVELS[earned]}</span>.
+              {typeof bond.nextAt === 'number' && typeof bond.points === 'number' && bond.nextAt > bond.points && (
+                <> {bond.nextAt - bond.points} points to {LEVELS[earned + 1]}.</>
+              )}
+            </>
+          )}
+          {' '}You earn 1 point a message (3 for a longer, personal one), up to 30 messages a day, plus 4 for every day you show up.
         </p>
         <div className="flex flex-wrap gap-2">
           <button

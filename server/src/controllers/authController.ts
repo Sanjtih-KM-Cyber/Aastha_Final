@@ -11,6 +11,7 @@ import { publicProMax } from '../utils/proMax';
 import Mood from '../models/Mood';
 import { Person } from '../models/Person';
 import TrainingLog from '../models/TrainingLog';
+import { donorKey, namesFor, scrubForTraining, forgetDonor } from '../services/trainingData';
 import { sanitizeForTraining } from './chatController';
 import { AuthRequest } from '../middleware/authMiddleware';
 import { encrypt, decrypt, needsReencryption, blindIndex, blindIndexCandidates } from '../utils/serverEncryption';
@@ -52,6 +53,9 @@ const relationshipFields = (user: any) => {
       name: BOND_LEVELS[level].name,
       earnedLevel: levelFor(bond.points || 0),
       override: typeof bond.override === 'number' ? bond.override : null,
+      // progress for Settings → Closeness (2026-11-29): points so far and where the next level starts
+      points: Math.round(bond.points || 0),
+      nextAt: BOND_LEVELS[levelFor(bond.points || 0) + 1]?.min ?? null,
     },
     preferredLanguage: user.preferredLanguage || 'auto',
     region: user.region || '',
@@ -645,6 +649,7 @@ export const softDeleteUser = async (req: AuthRequest, res: Response) => {
         Diary.deleteMany({ user: userId }),
         Mood.deleteMany({ user: userId }),
         Person.deleteMany({ userId: userId }),
+        forgetDonor(userId), // donated training pairs (services/trainingData.ts)
         VoiceNote.deleteMany({ user: userId })
     ]);
 
@@ -1018,6 +1023,11 @@ export const toggleDataDonation = async (req: AuthRequest, res: Response) => {
         if (!user) return (res as any).status(404).json({ message: 'User not found' });
 
         user.isDataDonationOn = isDataDonationOn;
+        // Turned off → everything they donated is deleted, and turning it on again donates afresh
+        if (!isDataDonationOn) {
+            await forgetDonor(user._id).catch((e: any) => console.error('[Data Donation] delete failed:', e?.message || e));
+            user.hasDonatedHistory = false;
+        }
         await user.save();
 
         // RETROACTIVE DONATION
@@ -1032,6 +1042,8 @@ export const toggleDataDonation = async (req: AuthRequest, res: Response) => {
                     let batch: any[] = [];
                     let exported = 0;
                     const isUndecryptable = (raw: string, dec: string) => raw.includes(':') && dec === raw;
+                    const names = await namesFor(user);
+                    const donor = donorKey(user._id);
 
                     for await (const msg of cursor as any) {
                         if (prev && prev.role === 'user' && msg.role === 'assistant') {
@@ -1041,10 +1053,11 @@ export const toggleDataDonation = async (req: AuthRequest, res: Response) => {
                                 batch.push({
                                     insertOne: {
                                         document: {
+                                            donor,
                                             userMood: user.moodStatus || "neutral",
                                             persona: user.persona || "aastha",
-                                            input: sanitizeForTraining(inputDec, user.name),
-                                            output: sanitizeForTraining(outputDec, user.name),
+                                            input: scrubForTraining(inputDec, names),
+                                            output: scrubForTraining(outputDec, names),
                                             createdAt: msg.timestamp
                                         }
                                     }

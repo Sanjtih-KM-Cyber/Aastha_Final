@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 560" width="1280" height="560" role="img" aria-labelledby="t d">
+  <title id="t">Aastha</title>
+  <desc id="d">Aastha, an AI friend who texts back like one. Chat bubbles float over a soft lavender glow.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#120f1c"/>
+      <stop offset="1" stop-color="#1b1530"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#b9a7ff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#b9a7ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff9ec7" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#ff9ec7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowC" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7fd6c9" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#7fd6c9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f4efff"/>
+      <stop offset="0.55" stop-color="#d8ccff"/>
+      <stop offset="1" stop-color="#ffc2dc"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.05"/>
+    </linearGradient>
+    <linearGradient id="mine" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b4a9e"/>
+      <stop offset="1" stop-color="#43377a"/>
+    </linearGradient>
+    <clipPath id="card"><rect width="1280" height="560" rx="36"/></clipPath>
+    <style>
+      .float1 { animation: f 7s ease-in-out infinite; }
+      .float2 { animation: f 8.5s ease-in-out -2s infinite; }
+      .float3 { animation: f 9.5s ease-in-out -4s infinite; }
+      .breathe { animation: b 10s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+      .dot { animation: d 1.4s ease-in-out infinite; }
+      .dot:nth-child(2) { animation-delay: .2s; }
+      .dot:nth-child(3) { animation-delay: .4s; }
+      @keyframes f { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+      @keyframes b { 0%,100% { transform: scale(1); opacity: .9 } 50% { transform: scale(1.08); opacity: 1 } }
+      @keyframes d { 0%,100% { opacity: .3 } 50% { opacity: 1 } }
+      @media (prefers-reduced-motion: reduce) { .float1, .float2, .float3, .breathe, .dot { animation: none } }
+      text { font-family: "Plus Jakarta Sans", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+      .serif { font-family: "Fraunces", Georgia, "Times New Roman", serif; }
+    </style>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect width="1280" height="560" fill="url(#bg)"/>
+    <circle class="breathe" cx="980" cy="210" r="330" fill="url(#glowA)"/>
+    <circle class="breathe" cx="1180" cy="520" r="260" fill="url(#glowB)" style="animation-delay:-3s"/>
+    <circle class="breathe" cx="160" cy="80" r="260" fill="url(#glowC)" style="animation-delay:-6s"/>
+
+    <!-- soft grid of stars -->
+    <g fill="#ffffff" opacity="0.35">
+      <circle cx="96" cy="430" r="1.4"/><circle cx="240" cy="500" r="1"/><circle cx="420" cy="460" r="1.2"/>
+      <circle cx="560" cy="70" r="1"/><circle cx="640" cy="510" r="1.4"/><circle cx="700" cy="40" r="1.1"/>
+      <circle cx="1220" cy="60" r="1.2"/><circle cx="1110" cy="120" r="0.9"/><circle cx="820" cy="520" r="1"/>
+    </g>
+
+    <!-- wordmark -->
+    <g transform="translate(88 0)">
+      <g transform="translate(0 150)">
+        <!-- lotus mark -->
+        <g transform="translate(0 -6)" opacity="0.95">
+          <path d="M28 52 C 10 40, 6 20, 28 0 C 50 20, 46 40, 28 52 Z" fill="#cbbcff"/>
+          <path d="M28 54 C 6 52, -6 36, 0 20 C 16 24, 26 38, 28 54 Z" fill="#a993ff" opacity="0.9"/>
+          <path d="M28 54 C 50 52, 62 36, 56 20 C 40 24, 30 38, 28 54 Z" fill="#ff9ec7" opacity="0.85"/>
+        </g>
+        <text x="74" y="40" fill="#cfc4ff" font-size="20" letter-spacing="6" font-weight="600">AASTHA</text>
+      </g>
+      <text class="serif" x="0" y="290" font-size="78" font-weight="600" fill="url(#title)">A friend who</text>
+      <text class="serif" x="0" y="372" font-size="78" font-weight="600" fill="url(#title)">texts back like one.</text>
+      <text x="2" y="430" font-size="22" fill="#bdb4d8">AI companion for India's students and young professionals.</text>
+      <text x="2" y="462" font-size="22" fill="#bdb4d8">Remembers you. Knows what time it is. Never sounds like a bot.</text>
+    </g>
+
+    <!-- phone-ish chat -->
+    <g transform="translate(860 70)">
+      <rect x="0" y="0" width="340" height="420" rx="34" fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.16"/>
+      <rect x="120" y="16" width="100" height="22" rx="11" fill="#ffffff" fill-opacity="0.08"/>
+      <circle cx="138" cy="27" r="4" fill="#5ee19b"/>
+      <text x="150" y="32" font-size="11" fill="#e9e4ff" font-weight="700" letter-spacing="1.2">ONLINE</text>
+
+      <g class="float1">
+        <rect x="120" y="62" width="200" height="54" rx="20" fill="url(#mine)"/>
+        <text x="138" y="86" font-size="14" fill="#f1edff">exams next week and I</text>
+        <text x="138" y="105" font-size="14" fill="#f1edff">keep procrastinating 😩</text>
+      </g>
+
+      <g class="float2">
+        <rect x="20" y="132" width="250" height="76" rx="20" fill="#2a2440" stroke="#ffffff" stroke-opacity="0.08"/>
+        <text x="38" y="158" font-size="14" fill="#ece8fb">ugh, the pre-exam slump is the</text>
+        <text x="38" y="177" font-size="14" fill="#ece8fb">worst. one 25 min round with me,</text>
+        <text x="38" y="196" font-size="14" fill="#ece8fb">then you're allowed to complain</text>
+      </g>
+
+      <g class="float3">
+        <rect x="150" y="226" width="170" height="40" rx="18" fill="url(#mine)"/>
+        <text x="168" y="251" font-size="14" fill="#f1edff">play something chill?</text>
+      </g>
+
+      <g class="float1" style="animation-delay:-1s">
+        <rect x="20" y="284" width="196" height="76" rx="20" fill="#2a2440" stroke="#ffffff" stroke-opacity="0.08"/>
+        <text x="38" y="310" font-size="14" fill="#ece8fb">say less, lofi it is 🎧</text>
+        <rect x="38" y="322" width="104" height="26" rx="13" fill="#ffffff" fill-opacity="0.1"/>
+        <text x="52" y="340" font-size="12" fill="#e2dcff" font-weight="600">▶  Play now</text>
+      </g>
+
+      <g transform="translate(34 384)">
+        <rect x="-14" y="-14" width="74" height="28" rx="14" fill="#2a2440"/>
+        <circle class="dot" cx="0" cy="0" r="4" fill="#cfc4ff"/>
+        <circle class="dot" cx="16" cy="0" r="4" fill="#cfc4ff"/>
+        <circle class="dot" cx="32" cy="0" r="4" fill="#cfc4ff"/>
+      </g>
+    </g>
+  </g>
+</svg>

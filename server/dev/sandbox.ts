@@ -79,13 +79,16 @@ async function seed() {
   });
 
   const now = Date.now();
+  // Sample chat in today's voice (no em dashes, none of the banned assistant phrases)
   const lines: [string, string][] = [
     ['user', 'hii'],
-    ['assistant', "Hey you 🌸 how's your day going?"],
+    ['assistant', "heyy 🌸 how's your day going"],
     ['user', 'kinda tired yaar, exams next week and I keep procrastinating'],
-    ['assistant', "Ugh, that pre-exam slump is so real. Want to try one tiny 25-minute focus round together? No pressure — just one."],
-    ['user', 'ok maybe later. what should I start with, maths or chem?'],
-    ['assistant', "Start with whichever feels *slightly* less scary — momentum matters more than order. If maths has more marks riding on it, do 25 min of maths now and reward yourself with a break."],
+    ['assistant', "ugh, the pre-exam slump is the worst. ek kaam kar: one 25 min focus round with me, then you're allowed to complain for 10 whole minutes"],
+    ['user', 'lol ok. maths or chem first?'],
+    ['assistant', "maths. it's the one you're scared of, and scary things shrink once they're done. chem can be your reward 😌"],
+    ['user', 'fine. play something chill?'],
+    ['assistant', `say less, lofi it is. go go go <proposal tool="jam" params='{"query":"lofi chill beats official","action":"play"}' reason="Playing music" />`],
   ];
   await appendMessages(
     user._id,
@@ -124,10 +127,10 @@ function installFakeAi() {
     const last = String([...msgs].reverse().find((m: any) => m.role === 'user')?.content || '').toLowerCase();
     if (/haha|lol|passed|yay/.test(last)) return 'Yesss, **that is huge!** I knew you *could* do it 🎉 [GIF: happy dance]';
     if (/format|markdown/.test(last)) return 'Okay so:' + NL + '- **bold** works' + NL + '- *italics* too' + NL + '- and ***both***' + NL + NL + '> no more stray stars';
-    if (/should i|decide|confused/.test(last)) return 'Okay, let me think this through with you. Honestly? Go with the option you keep coming back to — but give it a small, low-stakes try first so it doesn\'t feel all-or-nothing.';
-    if (/sad|tired|stress|anxious|low/.test(last)) return "That sounds heavy. I'm here — you don't have to fix it all tonight. Want to tell me the part that's weighing on you most?";
-    if (/\b(hi+|hey|hello)\b/.test(last)) return 'Hey! 🌸 Good to see you. How are you feeling right now?';
-    return "I hear you. Tell me a little more — I'm listening. (Sandbox reply: no AI keys configured.)";
+    if (/should i|decide|confused/.test(last)) return "honestly? go with the one you keep coming back to. but try it small first, so it doesn't feel all or nothing";
+    if (/sad|tired|stress|anxious|low/.test(last)) return "ugh. that sounds like a lot. you don't have to fix all of it tonight. what's the part sitting heaviest right now";
+    if (/\b(hi+|hey|hello)\b/.test(last)) return 'heyy 🌸 where have you been. tell me everything';
+    return "wait, tell me more. (sandbox reply: no AI keys set)";
   };
   const fake = {
     async *stream(_model: string, _k: number, msgs: any[]) {

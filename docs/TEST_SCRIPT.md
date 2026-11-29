@@ -145,6 +145,7 @@
 49ba. [ ] Pro account: ask for voice notes → natural Indian voice for the first 10 of the day, then the standard voice. Free: 2 voice notes in the standard voice, then text only.
 49bb. [ ] Over a few days of normal chat: "couldn't reply just now" should be rare. On Render → Logs, lines starting "[LLM]" show which models fail (send them to me if it still happens).
 49bc. [ ] Settings → Plan → Build your own: move each slider → the price changes at once (100 messages a day + 50 voice notes = ₹78). Unlimited messages + unlimited photos + Extras → "Pro gives you all of this… Get Pro instead". Buy a small Pro Max (test payment) → Your plan shows "Pro Max until …" with what's left; over 40 messages works; its voice notes come in the Indian voice and the "left" count goes down.
+49bd. [ ] Settings → Connection → Closeness: on Grow naturally it says "You've reached X. N points to Y." Pick Bestie → it says "You chose Bestie, so that's how Aastha talks to you now…"; back to Grow naturally → the reached line returns.
 49. [ ] Settings → Data & Privacy → Export: name, date of birth, city, avatar come out readable.
 
 ## 16. Crash reporting (only if `SENTRY_DSN` / `VITE_SENTRY_DSN` are set)

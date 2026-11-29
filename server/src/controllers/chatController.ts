@@ -14,7 +14,7 @@ import { brainService } from '../services/brainService';
 import { broadcast } from '../services/socketService';
 import User from '../models/User';
 import { getRecentMessages, appendMessages, countMessages } from '../services/messageStore';
-import TrainingLog from '../models/TrainingLog';
+import { donatePair } from '../services/trainingData';
 import { encrypt, decrypt } from '../utils/serverEncryption';
 import { storeAudio, parseAudioDataUrl } from './audioController';
 import { captureError } from '../monitoring';
@@ -623,12 +623,8 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
 
     // Data Donation - FIXED VALIDATION ERROR
     if (!useClone && user.isDataDonationOn && dbContent) {
-         TrainingLog.create({
-            userMood: user.moodStatus,
-            persona: user.persona,
-            input: sanitizeForTraining(typeof newUserMsgContent === 'string' ? newUserMsgContent : '[Multimedia]', user.name),
-            output: sanitizeForTraining(dbContent, user.name)
-        }).catch(console.error);
+         // linked to an anonymous donor hash + names, contacts and numbers scrubbed (services/trainingData.ts)
+         donatePair(user, typeof newUserMsgContent === 'string' ? newUserMsgContent : '[Multimedia]', dbContent).catch(console.error);
     }
 
     // Quick replies for the USER, written from the reply they just got (not before it, like the old brain chips)
