@@ -23,7 +23,7 @@ import { noDashes } from './humanize';
 import { PERSONA_VOICE } from '../prompts/companion';
 import { broadcast } from './socketService';
 import { sendToUser, isWebPushConfigured } from './webPush';
-import { isProUser } from '../utils/plans';
+import { hasProPerks } from '../utils/plans';
 
 export const LETTER_MIN_MESSAGES = 5;
 const LETTER_HOUR = 18;          // Sunday 6 pm on their clock
@@ -59,7 +59,7 @@ const userMessagesIn = (userId: any, from: Date, to: Date) =>
 /** When the phone should show "Aastha wrote you a letter" (null = not expected this week). */
 export const nextLetterAt = async (user: any, now = new Date()): Promise<string | null> => {
   if (user?.weeklyLetter?.enabled === false) return null;
-  if (!isProUser(user) && user?._id && await MessageModel.exists({ user: user._id, isLetter: true })) return null; // free: first letter only
+  if (!hasProPerks(user) && user?._id && await MessageModel.exists({ user: user._id, isLetter: true })) return null; // free: first letter only
   const tz = tzOrDefault(user.timeZone);
   const sunday = upcomingSunday(now, tz);
   if (user.weeklyLetter?.lastWeek === sunday) return null;
@@ -73,7 +73,7 @@ export type LetterCheck = { letter: { id: string; content: string; timestamp: Da
 
 /** Writes this week's letter if it's due. Safe to call from the cron and the app at the same time. */
 export const maybeWriteLetter = async (userId: any, now = new Date(), opts: { push?: boolean } = {}): Promise<LetterCheck> => {
-  const user: any = await User.findById(userId).select('name persona timeZone memorySummary facts weeklyLetter reachOut isPro subscriptionExpiresAt').lean();
+  const user: any = await User.findById(userId).select('name persona timeZone memorySummary facts weeklyLetter reachOut isPro subscriptionExpiresAt customPlan').lean();
   if (!user) return { letter: null, reason: 'no_user' };
   if (user.weeklyLetter?.enabled === false) return { letter: null, reason: 'off' };
   const tz = tzOrDefault(user.timeZone);
@@ -81,7 +81,7 @@ export const maybeWriteLetter = async (userId: any, now = new Date(), opts: { pu
   if (!sunday) return { letter: null, reason: 'not_due' };
   if (user.weeklyLetter?.lastWeek === sunday) return { letter: null, reason: 'already' };
   // Free: the first letter is on us, every week after that is Pro (utils/plans.ts)
-  if (!isProUser(user) && await MessageModel.exists({ user: user._id, isLetter: true })) return { letter: null, reason: 'pro' };
+  if (!hasProPerks(user) && await MessageModel.exists({ user: user._id, isLetter: true })) return { letter: null, reason: 'pro' };
   const lastCrisis = user.reachOut?.lastCrisisAt ? new Date(user.reachOut.lastCrisisAt).getTime() : 0;
   if (now.getTime() - lastCrisis < CRISIS_COOLDOWN_MS) return { letter: null, reason: 'crisis' };
   const { from, to } = weekWindow(sunday, tz);

@@ -36,7 +36,7 @@ const rememberTimeZone = async (userId: any, raw: unknown) => {
 export const getReachOut = async (req: AuthRequest, res: Response) => {
   if (!req.user) return (res as any).status(401).json({ message: 'Unauthorized' });
   await rememberTimeZone(req.user._id, (req as any).query?.tz);
-  const u: any = await User.findById(req.user._id).select('name persona followUps reachOut timeZone weeklyLetter isPro subscriptionExpiresAt').lean();
+  const u: any = await User.findById(req.user._id).select('name persona followUps reachOut timeZone weeklyLetter isPro subscriptionExpiresAt customPlan').lean();
   if (!u) return (res as any).status(404).json({ message: 'Not found' });
   (res as any).json({
     enabled: u.reachOut?.enabled !== false,

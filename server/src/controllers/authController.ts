@@ -7,6 +7,7 @@ import Diary from '../models/Diary';
 import VoiceNote from '../models/VoiceNote';
 import { deleteAllMessages, iterateAllMessages } from '../services/messageStore';
 import { messagesLeft } from '../utils/plans';
+import { publicProMax } from '../utils/proMax';
 import Mood from '../models/Mood';
 import { Person } from '../models/Person';
 import TrainingLog from '../models/TrainingLog';
@@ -421,6 +422,7 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
         isPro: user.isPro,
         subscriptionExpiresAt: user.subscriptionExpiresAt,
         voicePassExpiresAt: user.voiceTopUpExpires,
+        proMax: publicProMax(user),
         ...relationshipFields(user),
         credits: messagesLeft(user),
         quotaResetsAt: user.isPro ? null : quotaResetsAt(user),
@@ -508,6 +510,7 @@ export const getMe = async (req: AuthRequest, res: Response) => {
         isPro: user.isPro,
         subscriptionExpiresAt: user.subscriptionExpiresAt,
         voicePassExpiresAt: user.voiceTopUpExpires,
+        proMax: publicProMax(user),
         ...relationshipFields(user),
         credits: messagesLeft(user),
         quotaResetsAt: user.isPro ? null : quotaResetsAt(user),
@@ -588,6 +591,7 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
             isPro: user.isPro,
         subscriptionExpiresAt: user.subscriptionExpiresAt,
         voicePassExpiresAt: user.voiceTopUpExpires,
+        proMax: publicProMax(user),
         ...relationshipFields(user),
             credits: messagesLeft(user),
             quotaResetsAt: user.isPro ? null : quotaResetsAt(user),
@@ -902,6 +906,7 @@ export const verifyOTP = async (req: Request, res: Response) => {
             isPro: user.isPro,
         subscriptionExpiresAt: user.subscriptionExpiresAt,
         voicePassExpiresAt: user.voiceTopUpExpires,
+        proMax: publicProMax(user),
         ...relationshipFields(user),
             credits: messagesLeft(user),
             quotaResetsAt: user.isPro ? null : quotaResetsAt(user),

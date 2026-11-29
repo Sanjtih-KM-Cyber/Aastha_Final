@@ -59,7 +59,10 @@ export const MODEL_CHAINS: Record<Task, string[]> = {
   side: list(process.env.AI_SIDE_MODELS, ['openai/gpt-oss-20b', 'cerebras:qwen-3.8-27b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b']),
 };
 
-const GEMINI_FALLBACK_MODEL = process.env.AI_GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash';
+// Gemini = last resort. gemini-2.5-flash shuts down on 1 Dec 2026 (2026-11-29), so: the current stable Flash, then
+// Flash-Lite. Gemini limits are per Google Cloud PROJECT, so keys from different projects really add room.
+const GEMINI_MODELS = list(process.env.AI_GEMINI_MODELS || process.env.AI_GEMINI_FALLBACK_MODEL, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+const GEMINI_SLOTS = 2; // a request may try two Gemini (key, model) pairs before giving up
 // Total provider calls per request before giving up. Failed calls are fast (a 429 answers at once), so trying more
 // models / keys costs little and saves a "she's unavailable" (was 4, 2026-11-29).
 export const MAX_ATTEMPTS = 7;
@@ -449,8 +452,8 @@ const effectiveTask = (task: Task, messages: LlmMessage[]): Task =>
 const plan = (task: Task, messages: LlmMessage[]): Attempt[] => {
   const chainAttempts: Attempt[] = candidates(MODEL_CHAINS[effectiveTask(task, messages)], keysFor, MAX_KEYS_PER_MODEL)
     .map((c) => ({ provider: providerOf(c.model), ...c }));
-  const geminiAttempts: Attempt[] = candidates([GEMINI_FALLBACK_MODEL], geminiKeys.length)
-    .slice(0, 1)
+  const geminiAttempts: Attempt[] = candidates(GEMINI_MODELS, geminiKeys.length, 1)
+    .slice(0, GEMINI_SLOTS)
     .map((c) => ({ provider: 'gemini', ...c }));
   // Reserve the last slot for Gemini so a Groq-wide outage still gets an answer.
   return [...chainAttempts.slice(0, MAX_ATTEMPTS - geminiAttempts.length), ...geminiAttempts];

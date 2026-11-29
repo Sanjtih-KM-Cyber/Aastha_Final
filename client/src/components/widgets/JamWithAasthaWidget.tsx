@@ -239,7 +239,9 @@ export const JamWithAasthaWidget: React.FC<JamWidgetProps> = ({ isOpen, onClose,
   const [selectedMoods, setSelectedMoods] = useState<string[]>([]);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   // Free: 15 min sessions, Pro: 30 / 45 (owner, 2026-11-29; server caps it too)
-  const isPro = !!(user as any)?.isPro || (!!(user as any)?.subscriptionExpiresAt && new Date((user as any).subscriptionExpiresAt) > new Date());
+  const pm: any = (user as any)?.proMax;
+  const isPro = !!(user as any)?.isPro || (!!(user as any)?.subscriptionExpiresAt && new Date((user as any).subscriptionExpiresAt) > new Date())
+    || (!!pm?.extras && new Date(pm.expiresAt) > new Date()); // Pro Max with Extras
   const [targetDuration, setTargetDuration] = useState<number>(isPro ? 30 : 15); // minutes (15 / 30 / 45)
   // Short message under the search bar (replaces alert() pop-ups)
   const [notice, setNoticeText] = useState<string | null>(null);

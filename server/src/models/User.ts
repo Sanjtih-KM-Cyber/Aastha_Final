@@ -203,6 +203,7 @@ export interface IUser extends Document {
   dailyImageCount?: number; // photos sent this 24 h window (Free: 3, utils/plans.ts)
   dailyCallChars?: number;  // characters spoken in the Indian voice on voice calls this window (Voice Pass)
   proVoiceMonth?: { key: string; count: number }; // Pro: Indian-voice notes this month (ceiling 100)
+  customPlan?: { messages: number; photos: number; notes: number; callMinutes: number; extras: boolean; startedAt: Date; expiresAt: Date; usedNotes: number; usedCallChars: number }; // Pro Max (utils/proMax.ts)
   isListeningModeActive: boolean; // <--- NEW: Persistent STFU Mode
 }
 
@@ -423,6 +424,11 @@ const userSchema = new Schema<IUser>({
   dailyImageCount: { type: Number, default: 0 },
   dailyCallChars: { type: Number, default: 0 },
   proVoiceMonth: { key: String, count: { type: Number, default: 0 } },
+  // Pro Max, build your own plan (utils/proMax.ts); -1 = unlimited
+  customPlan: {
+    messages: Number, photos: Number, notes: Number, callMinutes: Number, extras: Boolean,
+    startedAt: Date, expiresAt: Date, usedNotes: { type: Number, default: 0 }, usedCallChars: { type: Number, default: 0 },
+  },
   isListeningModeActive: { type: Boolean, default: false }
 }, {
   timestamps: true,

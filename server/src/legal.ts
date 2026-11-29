@@ -3,7 +3,7 @@
  * client/src/legal/ change materially → every user is asked to accept again on next open.
  * Keep in sync with client/src/legal/legalInfo.ts.
  */
-export const TERMS_VERSION = '2026-11-29'; // Free / Pro / Voice Pass limits and new prices
+export const TERMS_VERSION = '2026-11-29.2'; // Free / Pro / Voice Pass limits, new prices, Pro Max
 export const PRIVACY_VERSION = '2026-11-24'; // Sarvam AI added as voice processor
 export const MIN_AGE = 18; // DPDP Act 2023 s.9: under-18s need verifiable parental consent, which we don't collect
 

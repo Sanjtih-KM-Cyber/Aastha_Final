@@ -186,7 +186,7 @@ const IST = (iso: string) => new Date(new Date(iso).getTime() - 330 * 60_000); /
   const day = 86_400_000, soon = new Date(Date.now() + day), later = new Date(Date.parse('2026-12-03T00:00:00Z'));
   const passTime = Date.now() > Date.parse('2026-12-01T00:00:00+05:30') ? soon : later; // a pass bought under the new terms
   const v = plans.voiceFor;
-  check('voice: free 2 notes, standard voice, then none', JSON.stringify(v({ dailyVoiceCount: 1 }, false)) === '{"allowed":true,"indian":false}' && !v({ dailyVoiceCount: 2 }, false).allowed);
+  check('voice: free 2 notes, standard voice, then none', (v({ dailyVoiceCount: 1 }, false).allowed && !v({ dailyVoiceCount: 1 }, false).indian) && !v({ dailyVoiceCount: 2 }, false).allowed);
   check('voice: Pro 10 a day in the Indian voice, then standard without a limit', v({ isPro: true, dailyVoiceCount: 9 }, false).indian && !v({ isPro: true, dailyVoiceCount: 10 }, false).indian && v({ isPro: true, dailyVoiceCount: 50 }, false).allowed);
   check('voice: Pro monthly ceiling of 100 Indian-voice notes', !v({ isPro: true, dailyVoiceCount: 0, proVoiceMonth: { key: plans.monthKey(), count: 100 } }, false).indian && v({ isPro: true, dailyVoiceCount: 0, proVoiceMonth: { key: '2020-01', count: 100 } }, false).indian);
   check('voice: Pass 20 notes Indian, then standard', v({ voiceTopUpExpires: passTime, dailyVoiceCount: 19 }, false).indian && !v({ voiceTopUpExpires: passTime, dailyVoiceCount: 20 }, false).indian && v({ voiceTopUpExpires: passTime, dailyVoiceCount: 20 }, false).allowed);
@@ -283,6 +283,59 @@ const IST = (iso: string) => new Date(new Date(iso).getTime() - 330 * 60_000); /
   await call(me.exportMyData, u); await call(me.exportMyData, u);
   check('export: limited to 3 per hour', (await call(me.exportMyData, u)).statusCode === 429);
 
+
+  // ---------------- 2026-11-29: Pro Max, build your own plan (utils/proMax.ts) ----------------
+  const pm = require(`${SRV}/utils/proMax`);
+  const sel = (o: any = {}) => ({ messages: 40, notes: 0, calls: 0, photos: 3, extras: false, ...o });
+  const price = (o: any) => pm.priceOf(pm.normalizeSelection(sel(o)));
+  check('pro max: the agreed prices', price({ messages: 100 }) === 29 /* ₹19 → minimum ₹29 */ && price({ messages: -1 }) === 39 && price({ notes: 50 }) === 59
+    && price({ notes: 150 }) === 149 && price({ notes: 300 }) === 279 && price({ calls: 60 }) === 79 && price({ calls: 200 }) === 249
+    && price({ photos: 20, messages: -1 }) === 54 && price({ photos: -1, messages: -1, extras: true }) === 97, [price({ messages: 100 }), price({ photos: 20, messages: -1 })]);
+  check('pro max: in-between values on the line, rounded', price({ notes: 100 }) === 104 && price({ notes: 400 }) === 374 && price({ calls: 130 }) === 164, [price({ notes: 100 }), price({ notes: 400 }), price({ calls: 130 })]);
+  check('pro max: only offered values are priced', !pm.normalizeSelection(sel({ messages: 50 })) && !pm.normalizeSelection(sel({ notes: 55 })) && !pm.normalizeSelection(sel({ calls: 700 })) && !pm.normalizeSelection(sel({ photos: 5 })) && pm.priceOf(pm.normalizeSelection(sel())) === 0);
+  const big = pm.normalizeSelection(sel({ messages: -1, notes: 150, calls: 60, photos: 20, extras: true }));
+  check('pro max: order note round-trips', JSON.stringify(pm.decodeSelection(pm.encodeSelection(big))) === JSON.stringify(big) && !pm.decodeSelection('m=999;n=0;c=0;p=3;x=0'));
+
+  // limits + voice with an active Pro Max
+  const live = { customPlan: { ...pm.planFromSelection(big), usedNotes: 149 } };
+  check('pro max: unlimited messages, 20 photos, Pro perks with Extras', plans.messageCap(live) === Infinity && plans.photoCap(live) === 20 && plans.hasProPerks(live) && plans.factLimit(live) === 40);
+  check('pro max: notes from the monthly pool, then the standard voice', v(live, false).source === 'max' && v({ customPlan: { ...live.customPlan, usedNotes: 150 } }, false).source === 'standard');
+  check('pro max: call minutes counted in characters (400 a minute)', v(live, true, 300).source === 'max' && v({ customPlan: { ...live.customPlan, usedCallChars: 60 * 400 - 100 } }, true, 300).source === 'standard');
+  const expired = { customPlan: { ...live.customPlan, expiresAt: new Date(Date.now() - 1000) } };
+  check('pro max: expired plan = Free again', plans.messageCap(expired) === 40 && plans.photoCap(expired) === 3 && !plans.hasProPerks(expired));
+  const small = { customPlan: pm.planFromSelection(pm.normalizeSelection(sel({ messages: 100 }))) };
+  check('pro max: 100 messages a day, no Extras → no Pro perks, free voice rules', plans.messageCap(small) === 100 && !plans.hasProPerks(small) && v(small, false).source === 'free');
+
+  // payment: the server prices it, a tampered amount is refused, a real one activates Pro Max
+  process.env.RAZORPAY_KEY_SECRET = 'test-secret';
+  process.env.RAZORPAY_KEY_ID = 'rzp_test';
+  const payc = require(`${SRV}/controllers/paymentController`);
+  const crypto = require('crypto');
+  const orders: Record<string, any> = {};
+  payc._setRazorpayForTest({
+    orders: { create: async (o: any) => { const id = `order_${Object.keys(orders).length + 1}`; orders[id] = { id, ...o }; return orders[id]; }, fetch: async (id: string) => orders[id] },
+    payments: { fetch: async (id: string) => ({ id, order_id: id.replace('pay_', ''), status: 'captured' }) },
+  });
+  const buyer = await mkUser();
+  const callPay = async (fn: any, body: any) => { const out: any = {}; const res: any = { status(c: number) { out.status = c; return res; }, json(b: any) { out.body = b; out.status = out.status || 200; } }; await fn({ user: buyer, body } as any, res); return out; };
+  let o = await callPay(payc.createProMaxOrder, { selection: { messages: -1, notes: 150, calls: 60, photos: 20, extras: true } });
+  check('pro max order: priced on the server (₹39 + ₹149 + ₹79 + ₹15 + ₹29 = ₹311)', o.status === 200 && o.body.price === 311 && orders[o.body.orderId].amount === 31100, o.body);
+  check('pro max order: nothing above Free → refused', (await callPay(payc.createProMaxOrder, { selection: sel() })).status === 400);
+  const pay = async (orderId: string) => {
+    const pid = `pay_${orderId}`;
+    const sig = crypto.createHmac('sha256', 'test-secret').update(`${orderId}|${pid}`).digest('hex');
+    return callPay(payc.verifyPayment, { razorpay_order_id: orderId, razorpay_payment_id: pid, razorpay_signature: sig });
+  };
+  // someone edits the order amount (or the selection) → refused
+  const forged = await callPay(payc.createProMaxOrder, { selection: { messages: -1, notes: 0, calls: 0, photos: 3, extras: false } });
+  orders[forged.body.orderId].notes.sel = pm.encodeSelection(big); // ₹39 order claiming the ₹311 plan
+  check('pro max verify: amount that doesn\'t match the selection → refused', (await pay(forged.body.orderId)).status === 400);
+  const ok = await pay(o.body.orderId);
+  const afterPay = await User.findById(buyer._id).lean();
+  check('pro max verify: activates the plan for 30 days', ok.status === 200 && ok.body.plan === 'pro_max' && afterPay.customPlan?.messages === -1 && afterPay.customPlan?.notes === 150
+    && Math.round((new Date(afterPay.customPlan.expiresAt).getTime() - Date.now()) / 86_400_000) === 30 && afterPay.paymentHistory.some((p: any) => p.status === 'success_pro_max' && p.amount === 31100), ok.body);
+  check('pro max verify: the same payment can\'t be used twice', (await pay(o.body.orderId)).status === 409);
+  payc._setRazorpayForTest(null);
   await mongoose.disconnect();
   await mongod.stop();
   console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`);

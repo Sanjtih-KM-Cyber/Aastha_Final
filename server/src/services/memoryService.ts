@@ -63,7 +63,7 @@ export const mergeFacts = (existing: string[], update: MemoryUpdate, max = MAX_F
 };
 
 export const updateMemory = async (userId: string, recentTurns: MemoryTurn[]): Promise<void> => {
-  const user = await User.findById(userId).select('facts memorySummary timeZone memoryEditedAt isPro subscriptionExpiresAt +forgottenFacts');
+  const user = await User.findById(userId).select('facts memorySummary timeZone memoryEditedAt isPro subscriptionExpiresAt customPlan +forgottenFacts');
   if (!user) return;
 
   const knownFacts = (user.facts || []).map((f) => decrypt(f)).filter(Boolean);

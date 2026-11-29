@@ -23,7 +23,7 @@ import { followUpPromptLine, followUpsAroundNow, markFollowUps } from '../servic
 import { cleanTimeZone } from '../utils/timeZone';
 import { describeGap, describeNow, KEEP_AFTER_LONG_GAP } from '../services/timeGap';
 import { repliesForModel } from '../services/replyQuote';
-import { FREE_DAILY_MESSAGES, FREE_BEST_MODEL_MESSAGES, FREE_DAILY_PHOTOS, isProUser, factLimit, messagesLeft, voiceFor, hasVoicePass, monthKey } from '../utils/plans';
+import { FREE_BEST_MODEL_MESSAGES, isProUser, factLimit, messagesLeft, voiceFor, monthKey, messageCap, photoCap, hasProPerks } from '../utils/plans';
 import { openQuotaWindow, quotaResetsAt } from '../utils/dailyReset';
 import { createHumanizer, humanize, trimToLastSentence } from '../services/humanize';
 import { suggestReplies, makeNickname, nicknamePromptLine, nudgeInstruction, NudgeReason } from '../services/companionExtras';
@@ -129,12 +129,12 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
             await appendMessages(userId, [{ role: 'user', content: encrypt(message), voice_note: undefined }]).catch(() => []);
         }
         await user.save().catch(() => {});
-        (res as any).write(`data: ${JSON.stringify({ type: 'limit', kind, limit: kind === 'photos' ? FREE_DAILY_PHOTOS : FREE_DAILY_MESSAGES, resetsAt: quotaResetsAt(user) })}\n\n`);
+        (res as any).write(`data: ${JSON.stringify({ type: 'limit', kind, limit: kind === 'photos' ? photoCap(user) : messageCap(user), resetsAt: quotaResetsAt(user) })}\n\n`);
         (res as any).write('data: [DONE]\n\n');
         (res as any).end();
     };
-    if (!pro && risk !== 'crisis' && Number(user.dailyMessageCount || 0) >= FREE_DAILY_MESSAGES) return endWithLimit('messages');
-    if (!pro && risk !== 'crisis' && hasPhoto && Number((user as any).dailyImageCount || 0) >= FREE_DAILY_PHOTOS) return endWithLimit('photos');
+    if (!pro && risk !== 'crisis' && Number(user.dailyMessageCount || 0) >= messageCap(user)) return endWithLimit('messages');
+    if (!pro && risk !== 'crisis' && hasPhoto && Number((user as any).dailyImageCount || 0) >= photoCap(user)) return endWithLimit('photos');
     if (hasPhoto) (user as any).dailyImageCount = Number((user as any).dailyImageCount || 0) + 1;
     if (risk !== 'none') {
         (res as any).write(`data: ${JSON.stringify({ type: 'safety', level: risk, helplines: HELPLINES })}\n\n`);
@@ -444,7 +444,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
             : Math.round((userWords <= 6 ? 600 : userWords <= 30 ? 850 : 1200) * (nonLatin ? 2 : 1));
         const stream = streamReply(generationHistory, systemPrompt, {
             maxTokens: replyBudget,
-            lite: !isPro && !isWithinFreeTier, // free after 15 messages: smaller model first (utils/plans.ts)
+            lite: !hasProPerks(user) && !isWithinFreeTier, // free after 15 messages: smaller model first (utils/plans.ts)
             onFinish: (r) => { finishReason = r; },
             voiceTags: risk !== 'crisis' && !useClone,
             think,
@@ -549,12 +549,17 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
                 savedAudioUrl = `/api/ai/stream/${audioId}`;
                 (res as any).write(`data: ${JSON.stringify({ voice_audio: savedAudioUrl, voice_note: savedAudioUrl })}\n\n`);
 
-                if (isVoiceMode) (user as any).dailyCallChars = Number((user as any).dailyCallChars || 0) + (voiceRule.indian ? textToSpeak.length : 0);
-                else user.dailyVoiceCount = (user.dailyVoiceCount || 0) + 1;
-                // Pro's monthly Indian-voice ceiling (not counted while a Voice Pass pays for it)
-                if (!isVoiceMode && voiceRule.indian && isPro && !hasVoicePass(user)) {
+                // count it against whatever paid for it (utils/plans.ts voiceFor → source)
+                if (isVoiceMode) {
+                    if (voiceRule.source === 'pass') (user as any).dailyCallChars = Number((user as any).dailyCallChars || 0) + textToSpeak.length;
+                } else user.dailyVoiceCount = (user.dailyVoiceCount || 0) + 1;
+                if (voiceRule.source === 'pro') {
                     const k = monthKey(), pv: any = (user as any).proVoiceMonth || {};
                     (user as any).proVoiceMonth = { key: k, count: (pv.key === k ? Number(pv.count || 0) : 0) + 1 };
+                }
+                if (voiceRule.source === 'max') {
+                    if (isVoiceMode) user.set('customPlan.usedCallChars', Number((user as any).customPlan?.usedCallChars || 0) + textToSpeak.length);
+                    else user.set('customPlan.usedNotes', Number((user as any).customPlan?.usedNotes || 0) + 1);
                 }
                 openQuotaWindow(user);
                 await user.save();

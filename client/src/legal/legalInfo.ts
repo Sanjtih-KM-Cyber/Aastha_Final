@@ -15,7 +15,7 @@ export const LEGAL = {
   jurisdictionCity: '[City, State]',
   website: 'aasthaai.site',
   effectiveDate: '24 November 2026',
-  termsVersion: '2026-11-29',
+  termsVersion: '2026-11-29.2',
   privacyVersion: '2026-11-24', // Sarvam AI added as voice processor
   minAge: 18,
 } as const;

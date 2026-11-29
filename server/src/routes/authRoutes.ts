@@ -16,7 +16,7 @@ import {
   completeOnboarding,
   toggleDataDonation
 } from '../controllers/authController';
-import { createOrder, verifyPayment, createVoiceOrder } from '../controllers/paymentController';
+import { createOrder, verifyPayment, createVoiceOrder, createProMaxOrder } from '../controllers/paymentController';
 import { protect } from '../middleware/authMiddleware';
 import { getDiaryResetOptions, sendDiaryResetCode, resetDiaryPassword, startFreshDiary } from '../controllers/diaryController';
 import { getClone, saveCloneConsent, uploadCloneScreenshot, uploadCloneChatSample, uploadCloneVoice, updateCloneSettings, deleteClone } from '../controllers/cloneController';
@@ -39,6 +39,7 @@ router.put('/profile', protect, updateProfile);
 // Payment / pro
 router.post('/create-order', protect, createOrder);
 router.post('/create-voice-order', protect, createVoiceOrder);
+router.post('/create-pro-max-order', protect, createProMaxOrder); // Pro Max: build your own plan
 router.post('/verify-payment', protect, verifyPayment);
 
 // Web Push (browser / PWA), no Firebase needed

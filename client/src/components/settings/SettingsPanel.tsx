@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { ProMaxCard } from './ProMaxCard';
+import type { Selection as ProMaxSelection } from '../../utils/proMax';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, Upload, Trash2, Shield, User, Palette, Check,
@@ -358,11 +360,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
   };
 
   // Generic Subscribe Function
-  const handleSubscribe = async (planType: 'pro' | 'voice' = 'pro') => {
+  // Pro Max (build your own) from the account, only while active
+  const proMax: any = (user as any)?.proMax && new Date((user as any).proMax.expiresAt) > new Date() ? (user as any).proMax : null;
+  const handleSubscribe = async (planType: 'pro' | 'voice' | 'pro_max' = 'pro', selection?: ProMaxSelection) => {
       setIsProcessing(true);
       try {
-          const endpoint = planType === 'voice' ? '/users/create-voice-order' : '/users/create-order';
-          const orderRes = await api.post(endpoint);
+          const endpoint = planType === 'voice' ? '/users/create-voice-order' : planType === 'pro_max' ? '/users/create-pro-max-order' : '/users/create-order';
+          // Pro Max: the server prices the selection (never the app)
+          const orderRes = await api.post(endpoint, planType === 'pro_max' ? { selection } : undefined);
           const { orderId, keyId, amount } = orderRes.data;
 
           const options = {
@@ -370,7 +375,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
               amount: amount,
               currency: "INR",
               name: "Aastha Wellness",
-              description: planType === 'voice' ? "1-Day Voice Pass" : "Pro Access (1 month)",
+              description: planType === 'voice' ? "1-Day Voice Pass" : planType === 'pro_max' ? "Pro Max, your own plan (30 days)" : "Pro Access (1 month)",
               image: "https://placehold.co/256?text=Aastha",
               order_id: orderId,
               handler: async (response: any) => {
@@ -772,7 +777,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
                       <Card className={user?.isPro ? 'bg-md-primary-container border-transparent' : ''}>
                         <div className="flex items-start justify-between gap-3">
                           <div>
-                            <h2 className={`text-xl font-semibold ${user?.isPro ? 'text-md-on-primary-container' : 'text-md-on-surface'}`}>{user?.isPro ? 'Pro' : voicePassActive ? 'Free + Voice Pass' : 'Free'}</h2>
+                            <h2 className={`text-xl font-semibold ${user?.isPro ? 'text-md-on-primary-container' : 'text-md-on-surface'}`}>{[user?.isPro ? 'Pro' : proMax ? null : 'Free', proMax ? 'Pro Max' : null, voicePassActive ? 'Voice Pass' : null].filter(Boolean).join(' + ')}</h2>
                             <p className={`text-sm mt-1 ${user?.isPro ? 'text-md-on-primary-container/80' : 'text-md-on-surface-variant'}`}>
                               {user?.isPro
                                 ? (user?.subscriptionExpiresAt ? `Active until ${new Date(user.subscriptionExpiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : 'Active')
@@ -781,6 +786,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
                           </div>
                           {user?.isPro && <Sparkles className="text-md-on-primary-container shrink-0" size={24} />}
                         </div>
+                        {proMax && (
+                          <p className={`text-xs mt-3 ${user?.isPro ? 'text-md-on-primary-container/80' : 'text-md-on-surface-variant'}`}>
+                            Pro Max until {new Date(proMax.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}:{' '}
+                            {[proMax.messages < 0 ? 'unlimited messages' : `${proMax.messages} messages a day`,
+                              proMax.photos < 0 ? 'unlimited photos' : `${proMax.photos} photos a day`,
+                              proMax.notes ? `${proMax.notesLeft} of ${proMax.notes} voice notes left` : '',
+                              proMax.callMinutes ? `${proMax.callMinutesLeft} of ${proMax.callMinutes} call minutes left` : '',
+                              proMax.extras ? 'Extras' : ''].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
                       </Card>
                   </section>
 
@@ -827,6 +842,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, i
                     </section>
                   )}
               </>
+          )}
+
+          {activeTab === 'subscription' && (
+              <section>
+                  <SectionTitle>Build your own</SectionTitle>
+                  <ProMaxCard busy={isProcessing} hasActive={!!proMax} onBuy={(s) => handleSubscribe('pro_max', s)} onBuyPro={() => handleSubscribe('pro')} />
+              </section>
           )}
 
           {activeTab === 'data' && (

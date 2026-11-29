@@ -3,6 +3,7 @@ import { AuthRequest } from '../middleware/authMiddleware';
 import Razorpay from 'razorpay';
 import crypto from 'crypto';
 import User from '../models/User';
+import { PRO_MAX_NOTE, normalizeSelection, priceOf, encodeSelection, decodeSelection, planFromSelection } from '../utils/proMax';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -17,6 +18,8 @@ const getRazorpay = (): Razorpay | null => {
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** tests only: a fake Razorpay client */
+export const _setRazorpayForTest = (c: any) => { razorpayClient = c; };
 
 // ---------------------------------------------------------------------------
 // PLAN CATALOGUE, single source of truth for prices and durations.
@@ -69,6 +72,29 @@ const createOrderFor = async (req: AuthRequest, res: Response, plan: PlanKey) =>
   }
 };
 
+// POST /api/users/create-pro-max-order { selection }  (Pro Max: build your own, priced here, never by the app)
+export const createProMaxOrder = async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.user) return (res as any).status(401).json({ message: 'Unauthorized' });
+    const sel = normalizeSelection((req as any).body?.selection);
+    const price = sel ? priceOf(sel) : 0;
+    if (!sel || !price) return (res as any).status(400).json({ message: 'Pick at least one thing above the Free plan.' });
+    const razorpay = getRazorpay();
+    if (!razorpay) return (res as any).status(503).json({ message: 'Payments are temporarily unavailable.' });
+    const order = await razorpay.orders.create({
+      amount: price * 100,
+      currency: 'INR',
+      receipt: `max_${Date.now()}`,
+      notes: { userId: req.user._id.toString(), plan: PRO_MAX_NOTE, sel: encodeSelection(sel) },
+    });
+    if (!order) return (res as any).status(500).json({ message: 'Failed to create order' });
+    (res as any).json({ orderId: order.id, amount: order.amount, currency: order.currency, keyId: process.env.RAZORPAY_KEY_ID, price });
+  } catch (error: any) {
+    console.error('Razorpay Pro Max order error:', error);
+    (res as any).status(500).json({ message: 'Payment initialization failed. Please try again.' });
+  }
+};
+
 // POST /api/users/create-order  (Pro: ₹99 / 30 days)
 export const createOrder = (req: AuthRequest, res: Response) => createOrderFor(req, res, 'pro');
 
@@ -116,10 +142,15 @@ export const verifyPayment = async (req: AuthRequest, res: Response) => {
       return (res as any).status(403).json({ success: false, message: 'This payment does not belong to your account.' });
     }
 
-    const plan = planFromOrderNote(order.notes?.plan);
+    // Pro Max: the selection travels in the order; re-priced here, the amount must match exactly
+    const isMax = order.notes?.plan === PRO_MAX_NOTE;
+    const maxSel = isMax ? decodeSelection(order.notes?.sel) : null;
+    const plan = isMax ? null : planFromOrderNote(order.notes?.plan);
     // An order opened at the old price just before the change still completes
     const OLD_PRICE: Record<PlanKey, number> = { pro: 4900, voice: 1900 };
-    if (!plan || (Number(order.amount) !== PLANS[plan].amountPaise && Number(order.amount) !== OLD_PRICE[plan])) {
+    const badMax = isMax && (!maxSel || !priceOf(maxSel) || Number(order.amount) !== priceOf(maxSel) * 100);
+    const badPlan = !isMax && (!plan || (Number(order.amount) !== PLANS[plan].amountPaise && Number(order.amount) !== OLD_PRICE[plan]));
+    if (badMax || badPlan) {
       console.error(`[Payment] Order ${razorpay_order_id} has unknown plan/amount`, order.notes, order.amount);
       return (res as any).status(400).json({ success: false, message: 'Unrecognised plan.' });
     }
@@ -145,8 +176,8 @@ export const verifyPayment = async (req: AuthRequest, res: Response) => {
           paymentHistory: {
             orderId: razorpay_order_id,
             paymentId: razorpay_payment_id,
-            amount: PLANS[plan].amountPaise,
-            status: plan === 'voice' ? 'success_voice' : 'success',
+            amount: isMax ? Number(order.amount) : PLANS[plan!].amountPaise,
+            status: isMax ? 'success_pro_max' : plan === 'voice' ? 'success_voice' : 'success',
             date: new Date(),
           },
         },
@@ -162,10 +193,14 @@ export const verifyPayment = async (req: AuthRequest, res: Response) => {
     const now = new Date();
     const extend = (current?: Date | null) => {
       const base = current && current > now ? new Date(current) : now;
-      return new Date(base.getTime() + PLANS[plan].durationDays * DAY_MS);
+      return new Date(base.getTime() + PLANS[plan!].durationDays * DAY_MS);
     };
 
-    if (plan === 'voice') {
+    if (isMax) {
+      // a new Pro Max replaces the old one and starts fresh for 30 days
+      (claimed as any).customPlan = planFromSelection(maxSel!, now);
+      claimed.markModified('customPlan');
+    } else if (plan === 'voice') {
       claimed.voiceTopUpExpires = extend(claimed.voiceTopUpExpires);
     } else {
       claimed.isPro = true;
@@ -176,9 +211,9 @@ export const verifyPayment = async (req: AuthRequest, res: Response) => {
 
     (res as any).json({
       success: true,
-      plan,
-      message: PLANS[plan].label,
-      expiresAt: plan === 'voice' ? claimed.voiceTopUpExpires : claimed.subscriptionExpiresAt,
+      plan: isMax ? 'pro_max' : plan,
+      message: isMax ? 'Pro Max Activated' : PLANS[plan!].label,
+      expiresAt: isMax ? (claimed as any).customPlan.expiresAt : plan === 'voice' ? claimed.voiceTopUpExpires : claimed.subscriptionExpiresAt,
     });
   } catch (error: any) {
     console.error('Payment Verification Error:', error);
