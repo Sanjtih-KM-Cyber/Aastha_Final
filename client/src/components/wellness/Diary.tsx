@@ -1,4 +1,5 @@
 import { DiaryPasswordReset } from './DiaryPasswordReset';
+import { DiaryKeyCard } from './DiaryKeyCard';
 import React, { useState, useEffect, useRef } from 'react';
 import { DraggableWindow } from '../layout/DraggableWindow';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -291,7 +292,7 @@ const CalendarView: React.FC<{
 
 export const Diary: React.FC<DiaryProps> = ({ isOpen, onClose, zIndex, onFocus, initialParams, persistenceKey }) => {
   const { user, unlockSanctuary } = useAuth();
-  const { encrypt, decrypt } = useEncryption();
+  const { encrypt, decrypt, isReady: isKeyReady } = useEncryption();
   const { currentTheme } = useTheme();
   const { promptBiometrics, isEnabled: isBioEnabled } = useBiometrics();
 
@@ -732,6 +733,7 @@ export const Diary: React.FC<DiaryProps> = ({ isOpen, onClose, zIndex, onFocus, 
           <DiaryLockScreen onUnlock={handleUnlock} error={authError} setError={setAuthError} />
         ) : (
             <div className={`relative w-full h-full flex shadow-2xl ${isMobile ? '' : 'rounded-r-lg perspective-2000 w-[95%] h-[90%]'}`}>
+                {(user as any)?.keyLocked && !isKeyReady && <DiaryKeyCard />}
                 
                 {isMobile && (
                     <div className="absolute top-0 left-3 right-3 h-14 z-50 rounded-[20px] bg-md-surface-container-high border border-md-outline-variant/30 flex items-center gap-2 pl-1.5 pr-1.5">

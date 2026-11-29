@@ -149,6 +149,7 @@
 49be. [ ] Send 1 photo, then 3 photos at once from the gallery, with and without a caption → thumbnails in your bubble, she talks about what's in them. A 4th in one message → "Up to 3 photos in one message". Reopen the app → your old photo messages show "Photo" / "3 photos" with the caption.
 49bf. [ ] A day of normal chat: no voice notes unless you ask ("send me a voice note") or it's a big moment (big good news with energy, or something heavy and long). Never two spontaneous ones in a day.
 49bg. [ ] New account (or after Start fresh): quick-reply chips for the first 3 messages, then never again.
+49bh. [ ] Owner account: open the Diary → "Unlock your older entries" card → enter the password from BEFORE the reset + your current one → older entries open again. Log out and in → no card.
 49. [ ] Settings → Data & Privacy → Export: name, date of birth, city, avatar come out readable.
 
 ## 16. Crash reporting (only if `SENTRY_DSN` / `VITE_SENTRY_DSN` are set)

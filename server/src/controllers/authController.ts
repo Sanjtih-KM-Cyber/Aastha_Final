@@ -340,8 +340,10 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
               const mkBuffer = await decryptMasterKey(user.masterKeyBlob1, password);
               decryptedMasterKeyHex = mkBuffer.toString('hex');
           } catch (e) {
-              console.error("Master Key Decryption Failed:", e);
-              // Fallback? If pass is correct but blob fails, it's corrupted.
+              // The password is right (checked above) but the key was locked with an OLD password: it was reset
+              // through a path that couldn't re-lock it (no security-answer copy). The app asks for the old
+              // password once (POST /users/key/unlock) or starts a fresh key (POST /users/key/new). 2026-11-29
+              console.warn(`[Key] user ${user._id}: diary key still locked with an earlier password`);
           }
       } else {
           // Silent Migration (Legacy User)
@@ -443,6 +445,7 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
         persona: user.persona || 'aastha',
         moodStatus: user.moodStatus,
         masterKey: decryptedMasterKeyHex, // Zero-Knowledge Return
+        keyLocked: !!user.masterKeyBlob1 && !decryptedMasterKeyHex, // diary key needs the old password (see /users/key/unlock)
         isOnboardingComplete: user.isOnboardingComplete,
         isDataDonationOn: user.isDataDonationOn,
         createdAt: user.createdAt,

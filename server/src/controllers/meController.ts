@@ -19,6 +19,7 @@ import { maybeWriteLetter, nextLetterAt } from '../services/weeklyLetter';
 import { getNotifCopy } from '../services/notifCopy';
 import { readMemory, editFact, setSummary, dismissFollowUp, EditResult } from '../services/memoryEditor';
 import { exportMemory, importMemory } from '../services/memoryTransfer';
+import { encryptMasterKey, decryptMasterKey, generateMasterKey } from '../utils/cryptoUtils';
 import { upcomingCheckIns } from '../services/reachOut';
 import { getMoodInsights } from '../services/moodInsights';
 import { toPublicPerson } from '../services/detectiveService';
@@ -352,6 +353,44 @@ export const dismissMemoryFollowUp = async (req: AuthRequest, res: Response) => 
   const r = await dismissFollowUp(req.user._id, String((req as any).params?.id || ''));
   if (memoryReply(res, r)) return;
   (res as any).json(await readMemory(req.user._id));
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Diary key locked with an old password (2026-11-29). A password reset without the security-answer copy of the key
+// left the diary key locked with the PREVIOUS password, so old diary entries showed "[Locked]".
+// POST /api/users/key/unlock { oldPassword, password } → re-locks the key with the current password, returns it
+// POST /api/users/key/new    { password }              → a fresh key (entries saved under the old one stay locked)
+// The current password is always checked (same lockout as the app lock); 422 on a wrong one, never 401.
+// ---------------------------------------------------------------------------------------------------------------
+export const unlockOldKey = async (req: AuthRequest, res: Response) => {
+  if (!req.user) return (res as any).status(401).json({ message: 'Unauthorized' });
+  const { oldPassword, password } = (req as any).body || {};
+  if (typeof oldPassword !== 'string' || !oldPassword || typeof password !== 'string' || !password) return (res as any).status(400).json({ message: 'Enter both passwords.' });
+  const id = String(req.user._id);
+  const r = await checkAccountPassword(id, password);
+  if (r === 'locked') return (res as any).status(429).json({ message: 'Too many tries. Please wait a few minutes.' });
+  if (r === 'wrong') return (res as any).status(422).json({ message: "Your current password didn't match." });
+  const u: any = await User.findById(id).select('+masterKeyBlob1');
+  if (!u?.masterKeyBlob1) return (res as any).status(404).json({ message: 'No diary key to unlock.' });
+  let key: Buffer;
+  try { key = await decryptMasterKey(u.masterKeyBlob1, oldPassword); }
+  catch { return (res as any).status(422).json({ message: "That old password didn't open it. Try another one you used before." }); }
+  u.masterKeyBlob1 = await encryptMasterKey(key, password);
+  await u.save();
+  (res as any).json({ masterKey: key.toString('hex') });
+};
+
+export const startNewKey = async (req: AuthRequest, res: Response) => {
+  if (!req.user) return (res as any).status(401).json({ message: 'Unauthorized' });
+  const { password } = (req as any).body || {};
+  if (typeof password !== 'string' || !password) return (res as any).status(400).json({ message: 'Enter your password.' });
+  const id = String(req.user._id);
+  const r = await checkAccountPassword(id, password);
+  if (r === 'locked') return (res as any).status(429).json({ message: 'Too many tries. Please wait a few minutes.' });
+  if (r === 'wrong') return (res as any).status(422).json({ message: "That password didn't match." });
+  const key = generateMasterKey();
+  await User.updateOne({ _id: id }, { $set: { masterKeyBlob1: await encryptMasterKey(key, password) } });
+  (res as any).json({ masterKey: key.toString('hex') });
 };
 
 // Move what Aastha knows to another account (services/memoryTransfer.ts)

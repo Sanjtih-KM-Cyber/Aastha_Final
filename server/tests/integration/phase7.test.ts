@@ -351,6 +351,21 @@ const IST = (iso: string) => new Date(new Date(iso).getTime() - 330 * 60_000); /
   const tres: any = { status() { return tres; }, json() {} };
   await authc.toggleDataDonation({ user: dn, body: { isDataDonationOn: false } } as any, tres);
   check('donation turned off → their donated pairs are deleted', (await TL.countDocuments({ donor: td.donorKey(dn._id) })) === 0);
+
+  // ---------------- 2026-11-29: diary key still locked with an old password ----------------
+  const ck = require(`${SRV}/utils/cryptoUtils`);
+  const bcryptK = require('bcryptjs');
+  const meK = require(`${SRV}/controllers/meController`);
+  const theKey = ck.generateMasterKey();
+  const ku = await mkUser({ passwordHash: await bcryptK.hash('cur-pass', 4), masterKeyBlob1: await ck.encryptMasterKey(theKey, 'old-pass') });
+  const callK = async (fn: any, body: any) => { const out: any = {}; const res: any = { status(c: number) { out.status = c; return res; }, json(b: any) { out.body = b; out.status = out.status || 200; } }; await fn({ user: ku, body } as any, res); return out; };
+  check('key: wrong current password → 422 (never 401)', (await callK(meK.unlockOldKey, { oldPassword: 'old-pass', password: 'nope' })).status === 422);
+  check('key: wrong old password → 422', (await callK(meK.unlockOldKey, { oldPassword: 'guess', password: 'cur-pass' })).status === 422);
+  const okK = await callK(meK.unlockOldKey, { oldPassword: 'old-pass', password: 'cur-pass' });
+  const kuAfter: any = await User.findById(ku._id).select('+masterKeyBlob1').lean();
+  check('key: the old password unlocks it, and it is re-locked with the current one', okK.status === 200 && okK.body.masterKey === theKey.toString('hex')
+    && (await ck.decryptMasterKey(kuAfter.masterKeyBlob1, 'cur-pass')).toString('hex') === theKey.toString('hex'), okK);
+  if (meK._resetUnlockLimiter) meK._resetUnlockLimiter();
   await mongoose.disconnect();
   await mongod.stop();
   console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`);
