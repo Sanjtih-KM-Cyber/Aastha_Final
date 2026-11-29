@@ -366,11 +366,14 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
       };
   });
 
-  // Server history is authoritative; keep any local messages newer than it (e.g. sent while syncing).
+  // Server history is authoritative. Keep only local messages the server can't know yet (sent while syncing,
+  // not saved). A message that WAS saved (real id) but is no longer on the server was deleted (Start fresh,
+  // another device), so it goes too (owner, 2026-11-29: "after resetting I still see old texts").
+  const isSavedId = (id: any) => /^[0-9a-f]{24}$/i.test(String(id || ''));
   const mergeWithServer = (server: any[]) => setMessages(prev => {
       const toMs = (t: any) => new Date(t).getTime() || 0;
       const serverLast = server.length ? toMs(server[server.length - 1].timestamp) : 0;
-      const newerLocal = prev.filter(m => toMs(m.timestamp) > serverLast);
+      const newerLocal = prev.filter(m => toMs(m.timestamp) > serverLast && !isSavedId(m.id));
       return [...server, ...newerLocal] as any;
   });
 
@@ -484,7 +487,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
      // first run discard its result while the guard skipped the second → spinner forever in dev).
      let slowTimer: ReturnType<typeof setTimeout> | null = null;
      // First message in an empty chat, a friend's hello, not a help-desk line (first name only)
-     const greeting = (_line?: string) => [{ role: 'assistant', content: `Hey ${String(user?.name || '').split(' ')[0] || 'you'} 👋 I’m ${botName}. No pressure to say anything big, how’s your day going?`, timestamp: Date.now() }];
+     const greeting = (_line?: string) => [{ role: 'assistant', content: `heyy ${String(user?.name || '').split(' ')[0] || 'you'} 👋 how’s your day going`, timestamp: Date.now() }];
 
      const cached = chatCache.load((user as any)?._id);
      if (cached) {
@@ -507,8 +510,14 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
              if (history.length > 0) {
                  mergeWithServer(history);
                  setTimeout(() => scrollToBottom(), 80); // after the merged list has rendered
+             } else {
+                 // The server has no chat (new account, or it was reset): drop this device's old saved copy
+                 chatCache.clearAll();
+                 setMessages(prev => {
+                     const unsaved = prev.filter(m => !isSavedId(m.id) && m.role === 'user');
+                     return (unsaved.length ? unsaved : greeting('How can I support you right now?')) as any;
+                 });
              }
-             else if (!cached) setMessages(greeting('How can I support you right now?') as any);
          } catch (e: any) { 
              console.error("Init failed:", e);
              if (mountedRef.current && !cached) setMessages(greeting("I'm listening.") as any);
