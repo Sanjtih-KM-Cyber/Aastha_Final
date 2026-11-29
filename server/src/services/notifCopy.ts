@@ -81,7 +81,7 @@ export const getNotifCopy = async (userId: any, now = new Date()): Promise<Notif
     const raw = await completeChat([
       { role: 'system', content: `${PERSONA_VOICE[isAastik ? 'aastik' : 'aastha'].trim()}\n\n${PROMPT}` },
       { role: 'user', content: `Their name: ${first}${nick ? `\nYour nickname for them: ${nick}` : ''}\nHow close you are: ${BOND_LEVELS[level].name}\nWhat you know: ${facts.join('; ') || '(not much yet)'}\nYour note about them: ${decrypt(u.memorySummary || '') || '(none)'}` },
-    ], { task: 'chat', temperature: 0.9, maxTokens: 300, json: true });
+    ], { task: 'side', temperature: 0.9, maxTokens: 300, json: true });
     const j = JSON.parse((raw.match(/\{[\s\S]*\}/) || ['{}'])[0]);
     const miss = (Array.isArray(j.missYou) ? j.missYou : []).map(cleanLine);
     copy = {

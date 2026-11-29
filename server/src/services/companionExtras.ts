@@ -56,7 +56,7 @@ Return JSON only: {"replies":["…","…","…"]}`,
     },
     ...turns,
     { role: 'user', content: '(write the 3 texts you might send next, JSON only)' },
-  ], { task: 'chat', temperature: 0.95, maxTokens: 120 } as any), opts.ms ?? 3500);
+  ], { task: 'side', temperature: 0.95, maxTokens: 120 } as any), opts.ms ?? 3500);
   const list: unknown[] = parseJson(raw as any)?.replies || [];
   const bot = botName.toLowerCase();
   const seen = new Set<string>();

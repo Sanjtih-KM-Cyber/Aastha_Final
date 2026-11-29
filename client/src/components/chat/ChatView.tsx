@@ -134,6 +134,16 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
   // empty bubble (owner, 2026-11-29). `queued` = no internet when sending, it goes out by itself once back online.
   const [failedSend, setFailedSend] = useState<{ text: string; images: string[]; reason: 'offline' | 'busy' | 'lost'; queued?: boolean } | null>(null);
   const lastSentRef = useRef<{ text: string; images: string[] } | null>(null);
+  // Free plan limit reached (server {type:'limit'}, utils/plans.ts on the server): a calm pill with "Get Pro"
+  const [limitInfo, setLimitInfo] = useState<{ kind: 'messages' | 'photos'; limit: number; resetsAt: string | null } | null>(null);
+  const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
+  const openPro = () => { setSettingsTab('subscription'); setShowSettings(true); };
+  // anything else (Jam, letters, memory) can ask for the Plan screen
+  useEffect(() => {
+      const on = () => openPro();
+      window.addEventListener('aastha:open-pro', on);
+      return () => window.removeEventListener('aastha:open-pro', on);
+  }, []);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -853,7 +863,6 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
   };
 
   const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (isStandardMode) { setError("Vision Analysis requires Premium."); return; }
       const files = e.target.files;
       if (files && files.length > 0) {
           try {
@@ -889,7 +898,6 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
       for (let i = 0; i < items.length; i++) {
           if (items[i].type.indexOf('image') !== -1) {
               e.preventDefault();
-              if (isStandardMode) { setError("Vision Analysis requires Premium."); return; }
 
               const blob = items[i].getAsFile();
               if (blob) {
@@ -1000,6 +1008,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                   if (data.level === 'crisis') window.dispatchEvent(new Event('aastha:reach-out-refresh'));
               }
               if (data.type === 'error' && data.message) setError(String(data.message));
+              // Free plan limit: no reply bubble, a calm "back at …" pill with Get Pro
+              if (data.type === 'limit') {
+                  pendingReply.clearInFlight(uid);
+                  setMessages(prev => prev.filter(m => m.id !== tempBotId));
+                  setLimitInfo({ kind: data.kind === 'photos' ? 'photos' : 'messages', limit: Number(data.limit) || 0, resetsAt: data.resetsAt || null });
+                  if (data.kind !== 'photos') { setLocalCredits(0); setQuotaResetsAt(data.resetsAt || null); }
+              }
               // Every AI was busy: no empty bubble and no fake apology, a "Try again" pill (your message is saved)
               if (data.type === 'unavailable') {
                   pendingReply.clearInFlight(uid);
@@ -1606,7 +1621,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
       </AnimatePresence>
 
       {/* SETTINGS PANEL */}
-      <SettingsPanel isOpen={showSettings} onClose={() => setShowSettings(false)} />
+      <SettingsPanel isOpen={showSettings} onClose={() => { setShowSettings(false); setSettingsTab(undefined); }} initialTab={settingsTab} />
 
       {/* THOUGHT CLOUD MODAL */}
       <ThoughtCloudModal isOpen={showThoughtCloud} onClose={() => setShowThoughtCloud(false)} content={lastSubconscious} />
@@ -1692,8 +1707,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                  <button
                     id="voice-mode-btn" aria-label="Voice call"
                     onClick={() => toggleVoiceMode()}
-                    disabled={isStandardMode && !user?.isPro}
-                    className={`shrink-0 w-10 h-10 rounded-full border border-white/10 flex items-center justify-center transition-all shadow-lg  ${isVoiceMode ? 'bg-red-500 text-white hover:bg-red-600' : (isStandardMode && !user?.isPro ? 'bg-white/5 text-white/20 cursor-not-allowed' : 'bg-white/[0.06] text-white/70 hover:bg-white/10 hover:text-white')}`}
+                    className={`shrink-0 w-10 h-10 rounded-full border border-white/10 flex items-center justify-center transition-all shadow-lg  ${isVoiceMode ? 'bg-red-500 text-white hover:bg-red-600' : 'bg-white/[0.06] text-white/70 hover:bg-white/10 hover:text-white'}`}
                  >
                     <Headphones size={18} />
                  </button>
@@ -1784,6 +1798,21 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
       <div ref={inputBarRef} className={`chat-input-bar absolute bottom-0 left-0 right-0 md:left-[var(--sidebar-space,20rem)] md:transition-[left] md:duration-300 w-full pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))] pt-2 z-30 max-w-[700px] mx-auto pointer-events-none [&>*]:pointer-events-auto ${isMobile ? 'pb-[calc(5.5rem+env(safe-area-inset-bottom))]' : 'md:pb-6 bg-none'}`}>
           <div className="flex flex-col gap-2">
              <AnimatePresence>
+                 {limitInfo && (
+                     <motion.div role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className={`self-center max-w-[95%] bg-md-surface-container-high border border-md-outline-variant/40 rounded-[22px] pl-4 pr-1.5 py-1.5 flex items-center gap-2 text-xs text-md-on-surface shadow-lg ${!isLowPowerMode ? 'backdrop-blur-xl' : ''}`}>
+                         <span className="min-w-0">
+                             {(() => {
+                                 const at = limitInfo.resetsAt && Date.parse(limitInfo.resetsAt) > Date.now()
+                                     ? new Date(limitInfo.resetsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+                                 return limitInfo.kind === 'photos'
+                                     ? `That's today's ${limitInfo.limit} photos${at ? `, more at ${at}` : ''}. Pro sends as many as you like.`
+                                     : `That's today's ${limitInfo.limit} messages. ${botName} is back${at ? ` at ${at}` : ' soon'}, or chat without limits on Pro.`;
+                             })()}
+                         </span>
+                         <button onClick={() => { setLimitInfo(null); openPro(); }} className="shrink-0 px-3 py-1 rounded-full bg-md-primary text-md-on-primary font-medium">Get Pro</button>
+                         <button onClick={() => setLimitInfo(null)} aria-label="Dismiss" className="shrink-0 p-1 rounded-full text-md-on-surface-variant hover:bg-md-on-surface/10"><X size={14} /></button>
+                     </motion.div>
+                 )}
                  {failedSend && (
                      <motion.div role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className={`self-center max-w-[95%] bg-md-surface-container-high border border-md-outline-variant/40 rounded-full pl-4 pr-1.5 py-1.5 flex items-center gap-2 text-xs text-md-on-surface shadow-lg ${!isLowPowerMode ? 'backdrop-blur-xl' : ''}`}>
                          {failedSend.reason === 'offline' ? <WifiOff size={14} className="text-md-error shrink-0" /> : <AlertCircle size={14} className="text-md-error shrink-0" />}
@@ -1869,8 +1898,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                         <button
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
-                            disabled={isStandardMode && !user?.isPro}
-                            className={`p-2.5 rounded-full transition-all relative ${attachedImage ? 'bg-white/10 text-white' : 'text-white/40 hover:bg-white/5 hover:text-white'} ${(isStandardMode && !user?.isPro) ? 'opacity-30 cursor-not-allowed' : ''}`}
+                            className={`p-2.5 rounded-full transition-all relative ${attachedImage ? 'bg-white/10 text-white' : 'text-white/40 hover:bg-white/5 hover:text-white'}`}
                         >
                             <ImageIcon size={20} />
                         </button>

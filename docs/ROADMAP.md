@@ -351,6 +351,8 @@ Order matters: fix what users see first, then prove it on real devices, then add
 - [x] **Personal notifications** (2026-11-25): daily lines written by Aastha per user; check-in name bug fixed (ciphertext in text). The Web: lines follow dragged names; companion and user filtered out.
 - [x] **Lock-screen + notification music controls (APK)** (2026-11-25): native media session plugin, one notification, seek bar, headset buttons.
 - [x] Lock-screen Repeat button (plugin patch), Jam with Aastik, persona descriptions, closeness chips follow automatic level-ups (2026-11-25).
+- [x] **Live model chains + Free vs Pro + new prices** (2026-11-29): dead Groq models replaced, background jobs on their own model, optional Cerebras; Free 40 msgs / 3 photos / 15 facts / first letter / 15-min Jam / 2 standard voice notes, Pro ₹99 unlimited + 10 Indian-voice notes a day, Voice Pass ₹39 = 20 notes + ~20 min calls (`server/src/utils/plans.ts`).
+- [ ] **Build-your-own plan** (owner idea, 2026-11-29): user picks messages / voice notes / call minutes / photos and sees a live price. Needs unit prices agreed first.
 - [x] **Owner's real-world test fixes** (2026-11-29): Start fresh always clears chats with closeness/memories; no empty bubbles (offline outbox, Try again pill, solid error banner); fewer "unavailable" (7 attempts, gpt-oss-120b fallback, short wait, message kept, retry not duplicated); WhatsApp-style reply chip + quote reaches the model; server-side clock; livelier New friend stage; **Move to another account** (export / import what Aastha knows).
 - **Owner:** fill `client/src/legal/legalInfo.ts` (operator, address, emails, grievance officer, court city) and get a lawyer to review `client/src/legal/content.tsx` before launch.
 

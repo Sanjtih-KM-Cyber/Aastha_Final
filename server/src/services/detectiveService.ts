@@ -200,7 +200,7 @@ export const detectiveService = {
           { role: 'system', content: SCAN_PROMPT },
           { role: 'user', content: `The user's own name: ${me || '(unknown)'}\nThe companion's name: Aastha / Aastik\n\nChat log:\n${textLog}` },
         ],
-        { task: 'chat', temperature: 0.1, maxTokens: 900, json: true }
+        { task: 'side', temperature: 0.1, maxTokens: 900, json: true }
       );
 
       let parsed: any;

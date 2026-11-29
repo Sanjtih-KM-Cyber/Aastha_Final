@@ -148,7 +148,58 @@ const IST = (iso: string) => new Date(new Date(iso).getTime() - 330 * 60_000); /
   const u = await mkUser();
   const r1 = await run(u, { message: 'hey' });
   const meta = r1.events.find((e: any) => e.meta?.credits !== undefined)?.meta;
-  check('credits: first message of the day → 15 left (was off by one: 16)', meta?.credits === 15, meta);
+  check('credits: first message of the day → 39 of 40 left (utils/plans.ts)', meta?.credits === 39, meta);
+
+  // ---------------- 2026-11-29: Free vs Pro (utils/plans.ts) ----------------
+  const plans = require(`${SRV}/utils/plans`);
+  const Msg = require(`${SRV}/models/Message`).default;
+  const capped = await mkUser({ dailyMessageCount: 40, quotaWindowStart: new Date() });
+  let rc = await run(capped, { message: 'hey you there' });
+  const lim = rc.events.find((e: any) => e?.type === 'limit');
+  check('free: 41st message → a "limit" event, no reply, your message kept', lim?.kind === 'messages' && lim.limit === 40 && !rc.text && (await Msg.countDocuments({ user: capped._id, role: 'user' })) === 1, rc.events);
+  rc = await run(capped, { message: 'i want to kill myself' });
+  check('free: a crisis message ALWAYS gets a reply, even over the limit', !rc.events.some((e: any) => e?.type === 'limit') && rc.text.length > 0);
+  const proU = await mkUser({ isPro: true, dailyMessageCount: 500, quotaWindowStart: new Date() });
+  rc = await run(proU, { message: 'hey' });
+  check('pro: no message limit', !rc.events.some((e: any) => e?.type === 'limit') && rc.text.length > 0);
+  const photoU = await mkUser({ dailyImageCount: 3, quotaWindowStart: new Date() });
+  rc = await run(photoU, { message: 'look', images: ['data:image/png;base64,AAAA'] });
+  check('free: 4th photo of the day → "limit" photos', rc.events.some((e: any) => e?.type === 'limit' && e.kind === 'photos'));
+  rc = await run(proU, { message: 'look', images: ['data:image/png;base64,AAAA'] });
+  check('pro: photos not limited', !rc.events.some((e: any) => e?.type === 'limit'));
+
+  // model routing: free after 15 messages starts on the lite chain, Pro / early messages on the main chain
+  const calls: string[] = [];
+  const spy = { stream: (m: string) => { calls.push(m); return (async function* () { yield 'hey'; })(); }, complete: async () => '{"mood":"neutral","strategy":"reply"}' };
+  llm._health.reset(); llm._setAdaptersForTest({ groq: spy, gemini: spy }, { groq: 1, gemini: 1 });
+  await run(await mkUser({ dailyMessageCount: 3, quotaWindowStart: new Date() }), { message: 'what are you up to' });
+  const early = calls[calls.length - 1];
+  await run(await mkUser({ dailyMessageCount: 20, quotaWindowStart: new Date() }), { message: 'what are you up to' });
+  const late = calls[calls.length - 1];
+  await run(proU, { message: 'what are you up to' });
+  const proModel = calls[calls.length - 1];
+  check('model: free early + Pro → main chain first, free after 15 → lite chain first',
+    early === llm.MODEL_CHAINS.chat[0] && proModel === llm.MODEL_CHAINS.chat[0] && late === llm.MODEL_CHAINS.chat_lite[0], { early, late, proModel });
+  llm._setAdaptersForTest({ groq: fake(), gemini: fake() }, { groq: 1, gemini: 1 });
+
+  // voice rules
+  const day = 86_400_000, soon = new Date(Date.now() + day), later = new Date(Date.parse('2026-12-03T00:00:00Z'));
+  const passTime = Date.now() > Date.parse('2026-12-01T00:00:00+05:30') ? soon : later; // a pass bought under the new terms
+  const v = plans.voiceFor;
+  check('voice: free 2 notes, standard voice, then none', JSON.stringify(v({ dailyVoiceCount: 1 }, false)) === '{"allowed":true,"indian":false}' && !v({ dailyVoiceCount: 2 }, false).allowed);
+  check('voice: Pro 10 a day in the Indian voice, then standard without a limit', v({ isPro: true, dailyVoiceCount: 9 }, false).indian && !v({ isPro: true, dailyVoiceCount: 10 }, false).indian && v({ isPro: true, dailyVoiceCount: 50 }, false).allowed);
+  check('voice: Pro monthly ceiling of 100 Indian-voice notes', !v({ isPro: true, dailyVoiceCount: 0, proVoiceMonth: { key: plans.monthKey(), count: 100 } }, false).indian && v({ isPro: true, dailyVoiceCount: 0, proVoiceMonth: { key: '2020-01', count: 100 } }, false).indian);
+  check('voice: Pass 20 notes Indian, then standard', v({ voiceTopUpExpires: passTime, dailyVoiceCount: 19 }, false).indian && !v({ voiceTopUpExpires: passTime, dailyVoiceCount: 20 }, false).indian && v({ voiceTopUpExpires: passTime, dailyVoiceCount: 20 }, false).allowed);
+  check('voice: Pass calls ~20 min (8000 chars) Indian, then standard', v({ voiceTopUpExpires: passTime, dailyCallChars: 7000 }, true, 500).indian && !v({ voiceTopUpExpires: passTime, dailyCallChars: 7900 }, true, 500).indian);
+
+  // memory: Free 15 things, Pro 40
+  const { mergeFacts } = require(`${SRV}/services/memoryService`);
+  const many = { new_facts: Array.from({ length: 30 }, (_, i) => `fact ${i}`) };
+  check('memory: free keeps 15, Pro 40', mergeFacts([], many, plans.factLimit({})).length === 15 && mergeFacts([], many, plans.factLimit({ isPro: true })).length === 30);
+  const wl = require(`${SRV}/services/weeklyLetter`);
+  const lu = await mkUser();
+  await Msg.create({ user: lu._id, role: 'assistant', content: encrypt('dear you'), isLetter: true, timestamp: new Date('2026-11-21T19:30:00+05:30') });
+  check('letters: free gets the first one only', (await wl.maybeWriteLetter(lu._id, new Date('2026-11-29T19:30:00+05:30'))).reason === 'pro');
   check('quota: 24 h window opens with the first message (meta.resetsAt ≈ now + 24 h)', !!meta?.resetsAt && Math.abs(Date.parse(meta.resetsAt) - (Date.now() + 86400_000)) < 120_000, meta);
   const saved = r1.events.find((e: any) => e.type === 'saved');
   check('saved event carries the real assistant id', saved && mongoose.isValidObjectId(saved.assistantId), saved);

@@ -200,6 +200,9 @@ export interface IUser extends Document {
   timeZone?: string;        // device IANA zone, e.g. "Asia/Kolkata" (utils/timeZone.ts), check-ins use local time
   dailyMessageCount: number;
   dailyVoiceCount: number; // <--- NEW: Daily Voice Note Limit for Free Users
+  dailyImageCount?: number; // photos sent this 24 h window (Free: 3, utils/plans.ts)
+  dailyCallChars?: number;  // characters spoken in the Indian voice on voice calls this window (Voice Pass)
+  proVoiceMonth?: { key: string; count: number }; // Pro: Indian-voice notes this month (ceiling 100)
   isListeningModeActive: boolean; // <--- NEW: Persistent STFU Mode
 }
 
@@ -417,6 +420,9 @@ const userSchema = new Schema<IUser>({
   legalConsent: { termsVersion: String, privacyVersion: String, acceptedAt: Date },
   dailyMessageCount: { type: Number, default: 0 },
   dailyVoiceCount: { type: Number, default: 0 }, // <--- NEW
+  dailyImageCount: { type: Number, default: 0 },
+  dailyCallChars: { type: Number, default: 0 },
+  proVoiceMonth: { key: String, count: { type: Number, default: 0 } },
   isListeningModeActive: { type: Boolean, default: false }
 }, {
   timestamps: true,

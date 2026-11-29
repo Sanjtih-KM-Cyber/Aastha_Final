@@ -6,6 +6,7 @@ import User from '../models/User';
 import Diary from '../models/Diary';
 import VoiceNote from '../models/VoiceNote';
 import { deleteAllMessages, iterateAllMessages } from '../services/messageStore';
+import { messagesLeft } from '../utils/plans';
 import Mood from '../models/Mood';
 import { Person } from '../models/Person';
 import TrainingLog from '../models/TrainingLog';
@@ -421,7 +422,7 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
         subscriptionExpiresAt: user.subscriptionExpiresAt,
         voicePassExpiresAt: user.voiceTopUpExpires,
         ...relationshipFields(user),
-        credits: user.isPro ? 9999 : Math.max(0, 16 - (user.dailyMessageCount || 0)),
+        credits: messagesLeft(user),
         quotaResetsAt: user.isPro ? null : quotaResetsAt(user),
         safetyIntroSeen: !!(user as any).safetyIntroSeenAt,
         windowControls: (user as any).windowControls || 'windows',
@@ -508,7 +509,7 @@ export const getMe = async (req: AuthRequest, res: Response) => {
         subscriptionExpiresAt: user.subscriptionExpiresAt,
         voicePassExpiresAt: user.voiceTopUpExpires,
         ...relationshipFields(user),
-        credits: user.isPro ? 9999 : Math.max(0, 16 - (user.dailyMessageCount || 0)),
+        credits: messagesLeft(user),
         quotaResetsAt: user.isPro ? null : quotaResetsAt(user),
         safetyIntroSeen: !!(user as any).safetyIntroSeenAt,
         windowControls: (user as any).windowControls || 'windows',
@@ -588,7 +589,7 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
         subscriptionExpiresAt: user.subscriptionExpiresAt,
         voicePassExpiresAt: user.voiceTopUpExpires,
         ...relationshipFields(user),
-            credits: user.isPro ? 9999 : Math.max(0, 16 - (user.dailyMessageCount || 0)),
+            credits: messagesLeft(user),
             quotaResetsAt: user.isPro ? null : quotaResetsAt(user),
             safetyIntroSeen: !!(user as any).safetyIntroSeenAt,
             windowControls: (user as any).windowControls || 'windows',
@@ -902,7 +903,7 @@ export const verifyOTP = async (req: Request, res: Response) => {
         subscriptionExpiresAt: user.subscriptionExpiresAt,
         voicePassExpiresAt: user.voiceTopUpExpires,
         ...relationshipFields(user),
-            credits: user.isPro ? 9999 : Math.max(0, 16 - (user.dailyMessageCount || 0)),
+            credits: messagesLeft(user),
             quotaResetsAt: user.isPro ? null : quotaResetsAt(user),
             safetyIntroSeen: !!(user as any).safetyIntroSeenAt,
             windowControls: (user as any).windowControls || 'windows',

@@ -18,9 +18,10 @@ export const brainService = {
      * @param description Optional: Style/Emotion tag content (e.g. "Whispering, high pitch")
      * @returns Buffer of the generated audio (WAV)
      */
-    generateSpeech: async (text: string, voiceBuffer?: Buffer, persona: string = 'aastha', description?: string, preferredLanguage?: string): Promise<Buffer | null> => {
-        // Sarvam Bulbul first (Indian, human-sounding) when SARVAM_API_KEY is set; cloned voices stay on the Space (F5)
-        if (!voiceBuffer && sarvamEnabled()) {
+    generateSpeech: async (text: string, voiceBuffer?: Buffer, persona: string = 'aastha', description?: string, preferredLanguage?: string, opts: { indian?: boolean } = {}): Promise<Buffer | null> => {
+        // Sarvam Bulbul first (Indian, human-sounding) when SARVAM_API_KEY is set and the plan includes it
+        // (utils/plans.ts voiceFor); cloned voices stay on the Space (F5)
+        if (!voiceBuffer && sarvamEnabled() && opts.indian !== false) {
             const audio = await sarvamSpeak(text, persona, { description, preferredLanguage });
             if (audio) return audio;
         }

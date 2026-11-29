@@ -34,6 +34,8 @@ import { PrivacyCenter } from './PrivacyCenter';
 interface SettingsPanelProps {
   isOpen: boolean;
   onClose: () => void;
+  /** open straight on this tab (e.g. 'subscription' from a "Get Pro" button) */
+  initialTab?: string;
 }
 
 const tabs = [
@@ -52,9 +54,10 @@ declare global {
   }
 }
 
-export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose }) => {
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, initialTab }) => {
   const [activeTab, setActiveTab] = useState('appearance');
   const [isMobileDetail, setIsMobileDetail] = useState(false);
+  useEffect(() => { if (isOpen && initialTab) { setActiveTab(initialTab); setIsMobileDetail(true); } }, [isOpen, initialTab]);
   const [isMobile, setIsMobile] = useState(false);
 
   // UPDATED: Consume isLowPowerMode from global ThemeContext
@@ -773,7 +776,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                             <p className={`text-sm mt-1 ${user?.isPro ? 'text-md-on-primary-container/80' : 'text-md-on-surface-variant'}`}>
                               {user?.isPro
                                 ? (user?.subscriptionExpiresAt ? `Active until ${new Date(user.subscriptionExpiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : 'Active')
-                                : `16 messages every 24 hours${user?.quotaResetsAt && Date.parse(user.quotaResetsAt) > Date.now() ? ` · refills ${new Date(user.quotaResetsAt).toLocaleString('en-IN', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}. After that, replies continue in Eco mode.`}
+                                : `40 messages and 3 photos every 24 hours${user?.quotaResetsAt && Date.parse(user.quotaResetsAt) > Date.now() ? ` · refills ${new Date(user.quotaResetsAt).toLocaleString('en-IN', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}. The best model for your first 15 messages.`}
                             </p>
                           </div>
                           {user?.isPro && <Sparkles className="text-md-on-primary-container shrink-0" size={24} />}
@@ -788,9 +791,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         <Card level={3} className="relative overflow-hidden">
                           <span className="absolute top-4 right-4 px-2.5 py-1 rounded-full bg-md-tertiary-container text-md-on-tertiary-container text-[10px] font-semibold tracking-wide">EARLY BIRD</span>
                           <h3 className="text-md-on-surface text-lg font-semibold">Pro</h3>
-                          <p className="mt-1 text-md-on-surface"><span className="text-3xl font-semibold">₹49</span> <span className="text-sm text-md-on-surface-variant line-through">₹199</span> <span className="text-sm text-md-on-surface-variant">/ month</span></p>
+                          <p className="mt-1 text-md-on-surface"><span className="text-3xl font-semibold">₹99</span> <span className="text-sm text-md-on-surface-variant line-through">₹199</span> <span className="text-sm text-md-on-surface-variant">/ month</span></p>
                           <ul className="mt-4 space-y-2.5">
-                            {[{ i: <Zap size={16} />, t: 'Unlimited chat on the best models' }, { i: <ImageIcon size={16} />, t: 'Send photos, Aastha can see them' }, { i: <Headphones size={16} />, t: 'Voice mode and voice notes' }].map((f, k) => (
+                            {[
+                              { i: <Zap size={16} />, t: 'Unlimited messages, always on the best model, first in line when it’s busy' },
+                              { i: <ImageIcon size={16} />, t: 'Send as many photos as you like' },
+                              { i: <Sparkles size={16} />, t: 'Remembers 40 things about you (Free: 15)' },
+                              { i: <Headphones size={16} />, t: '10 voice notes a day in the natural Indian voice, then the standard voice any time' },
+                              { i: <Sparkles size={16} />, t: 'A letter every week, and 30 or 45 minute Jam sessions' },
+                            ].map((f, k) => (
                               <li key={k} className="flex items-center gap-3 text-sm text-md-on-surface"><span className="w-7 h-7 rounded-full bg-md-primary/15 text-md-primary flex items-center justify-center">{f.i}</span>{f.t}</li>
                             ))}
                           </ul>
@@ -803,8 +812,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                           <div className="flex items-start gap-3">
                             <span className="w-10 h-10 rounded-full bg-md-secondary-container text-md-on-secondary-container flex items-center justify-center shrink-0"><Headphones size={18} /></span>
                             <div className="flex-1">
-                              <h3 className="text-md-on-surface font-semibold">Voice Pass <span className="font-normal text-md-on-surface-variant">· ₹19 / day</span></h3>
-                              <p className="text-sm text-md-on-surface-variant mt-1">Unlimited voice calls and voice notes for 24 hours.</p>
+                              <h3 className="text-md-on-surface font-semibold">Voice Pass <span className="font-normal text-md-on-surface-variant">· ₹39 / day</span></h3>
+                              <p className="text-sm text-md-on-surface-variant mt-1">For 24 hours: 20 voice notes and about 20 minutes of voice calls in the natural Indian voice, then the standard voice.</p>
                               {voicePassActive && (
                                 <p className="text-xs text-md-primary mt-2">
                                   Active until {new Date(user!.voicePassExpiresAt!).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. Buying again adds 24 hours.

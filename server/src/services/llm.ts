@@ -24,7 +24,7 @@ export interface LlmMessage {
   content: string | ContentPart[];
 }
 
-export type Task = 'chat' | 'vision' | 'brain' | 'think';
+export type Task = 'chat' | 'chat_lite' | 'vision' | 'brain' | 'think' | 'side';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -32,25 +32,31 @@ export type Task = 'chat' | 'vision' | 'brain' | 'think';
 const list = (v: string | undefined, fallback: string[]) =>
   v ? v.split(',').map((s) => s.trim()).filter(Boolean) : fallback;
 
-/** Ordered model chains. Override per deploy without code changes. */
+/**
+ * Ordered model chains. Override per deploy without code changes (AI_CHAT_MODELS, AI_CHAT_LITE_MODELS, ...).
+ * An entry is a Groq model id, or "cerebras:<model>" for Cerebras (used only when CEREBRAS_API_KEY is set).
+ * Gemini is always the last resort after these.
+ *
+ * 2026-11-29: Groq shut down llama-3.3-70b-versatile, llama-3.1-8b-instant, qwen/qwen3-32b and the Llama 4 models
+ * for free/dev accounts (Aug 2026 and earlier). The old chain was 3 dead models + Gemini, so almost every reply came
+ * from Gemini's small free quota → "she's unavailable". Groq limits are per ACCOUNT and per MODEL, so spreading the
+ * work over different models (not more keys) is what adds room: replies, quick decisions and background jobs each
+ * get their own model first.
+ */
 export const MODEL_CHAINS: Record<Task, string[]> = {
-  // Warm, coherent conversation. No 8B models, they hallucinate too much for a companion.
-  chat: list(process.env.AI_CHAT_MODELS, [
-    'llama-3.3-70b-versatile',
-    'qwen/qwen3-32b',
-    'meta-llama/llama-4-maverick-17b-128e-instruct',
-    // last Groq resort before Gemini (owner, 2026-11-29: "too many 'I'm unavailable'"): a different daily quota
-    'openai/gpt-oss-120b',
-  ]),
-  // Messages that contain images.
-  vision: list(process.env.AI_VISION_MODELS, [
-    'meta-llama/llama-4-maverick-17b-128e-instruct',
-    'meta-llama/llama-4-scout-17b-16e-instruct',
-  ]),
-  // "Think deeper" mode: reasoning models whose reasoning is returned separately (never in the reply).
-  think: list(process.env.AI_THINK_MODELS, ['qwen/qwen3-32b', 'openai/gpt-oss-120b']),
-  // Small JSON decisions (mood / listen-vs-reply / chips).
-  brain: list(process.env.AI_BRAIN_MODELS, ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile']),
+  // Replies (Pro, and a free user's first 15 messages of the day): the strongest model first
+  chat: list(process.env.AI_CHAT_MODELS, ['openai/gpt-oss-120b', 'cerebras:gpt-oss-120b', 'qwen/qwen3.8-27b', 'cerebras:qwen-3.8-27b', 'openai/gpt-oss-20b']),
+  // Free user after 15 messages: a smaller model first, the big one only as a fallback (keeps its quota for Pro)
+  chat_lite: list(process.env.AI_CHAT_LITE_MODELS, ['qwen/qwen3.8-27b', 'cerebras:qwen-3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b']),
+  // Messages that contain images (Gemini also reads images and is the fallback)
+  vision: list(process.env.AI_VISION_MODELS, ['qwen/qwen3.8-27b']),
+  // "Think deeper" mode: reasoning returned separately (never in the reply)
+  think: list(process.env.AI_THINK_MODELS, ['openai/gpt-oss-120b', 'cerebras:gpt-oss-120b', 'qwen/qwen3.8-27b']),
+  // Small JSON decisions (mood / listen-vs-reply)
+  brain: list(process.env.AI_BRAIN_MODELS, ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b']),
+  // Background jobs (quick replies, memory, notification lines, The Web, letters, nudges): never the reply model
+  // first, so they can't use up the quota the next reply needs
+  side: list(process.env.AI_SIDE_MODELS, ['openai/gpt-oss-20b', 'cerebras:qwen-3.8-27b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b']),
 };
 
 const GEMINI_FALLBACK_MODEL = process.env.AI_GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash';
@@ -61,6 +67,9 @@ export const MAX_ATTEMPTS = 7;
 const SHORT_WAIT_MS = 6_000;
 
 const groqKeys = list(process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY, []);
+const cerebrasKeys = list(process.env.CEREBRAS_API_KEYS || process.env.CEREBRAS_API_KEY, []);
+// Keys of one account share its limits: after a few keys of the same model, trying more only wastes attempts
+const MAX_KEYS_PER_MODEL = 2;
 const geminiKeys = list(process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || process.env.API_KEY, []);
 
 // ---------------------------------------------------------------------------
@@ -125,16 +134,19 @@ const recordFailure = (keyIdx: number, model: string, err: any) => {
 };
 
 /** Candidate (model, keyIdx) pairs in priority order, skipping dead models and cooling pairs. */
-export const candidates = (models: string[], keyCount: number): Array<{ model: string; keyIdx: number }> => {
+export const candidates = (models: string[], keyCount: number | ((model: string) => number), perModel = Infinity): Array<{ model: string; keyIdx: number }> => {
   const out: Array<{ model: string; keyIdx: number }> = [];
   const t = now();
   for (const model of models) {
     if ((deadModelUntil.get(model) || 0) > t) continue;
-    const start = keyCount > 0 ? Math.floor(Math.random() * keyCount) : 0; // spread load across keys
-    for (let i = 0; i < keyCount; i++) {
-      const keyIdx = (start + i) % keyCount;
+    const n = typeof keyCount === 'function' ? keyCount(model) : keyCount;
+    const start = n > 0 ? Math.floor(Math.random() * n) : 0; // spread load across keys
+    let taken = 0;
+    for (let i = 0; i < n && taken < perModel; i++) {
+      const keyIdx = (start + i) % n;
       if ((cooldownUntil.get(pairKey(keyIdx, model)) || 0) > t) continue;
       out.push({ model, keyIdx });
+      taken++;
     }
   }
   return out;
@@ -214,6 +226,28 @@ const prepareForGroq = (messages: LlmMessage[], allowImages: boolean) => {
   }));
 };
 
+/** Models that take images in the newest message (others get text only). */
+const readsImages = (model: string) => /qwen3\.[0-9]|llama-4|vision|muse/i.test(model);
+
+/**
+ * A model that doesn't know one of our reasoning options answers 400. Instead of losing the model for a minute,
+ * send the same request once more without them (new / preview models differ in what they accept).
+ */
+const withoutUnsupported = async <T,>(body: any, send: (b: any) => Promise<T>): Promise<T> => {
+  try {
+    return await send(body);
+  } catch (err: any) {
+    const msg = String(err?.message || '').toLowerCase();
+    const extras = ['reasoning_effort', 'reasoning_format', 'include_reasoning'].filter((k) => k in body);
+    if (err?.status === 400 && extras.length && /reasoning|unsupported|not supported|unknown|invalid/.test(msg)) {
+      const plain = { ...body };
+      for (const k of extras) delete plain[k];
+      return await send(plain);
+    }
+    throw err;
+  }
+};
+
 /** Reasoning models: ask the API to keep thinking out of the content. */
 const reasoningParams = (model: string, showReasoning = false): Record<string, any> => {
   // Qwen3 thinks by default, and HIDDEN thinking still uses max_tokens: with a short reply budget it could think
@@ -251,13 +285,13 @@ const groqAdapter: ProviderAdapter = {
   async *stream(model, keyIdx, messages, opts) {
     const body: any = {
       model,
-      messages: prepareForGroq(messages, model.includes('llama-4')),
+      messages: prepareForGroq(messages, readsImages(model)),
       temperature: opts.temperature ?? 0.7,
       max_tokens: opts.maxTokens ?? 1024,
       stream: true,
       ...reasoningParams(model, !!opts.onReasoning),
     };
-    const completion: any = await groqClient(keyIdx).chat.completions.create(body);
+    const completion: any = await withoutUnsupported(body, (b) => groqClient(keyIdx).chat.completions.create(b));
     let finish = '';
     for await (const chunk of completion) {
       const delta = chunk?.choices?.[0]?.delta || {};
@@ -270,13 +304,13 @@ const groqAdapter: ProviderAdapter = {
   async complete(model, keyIdx, messages, opts) {
     const body: any = {
       model,
-      messages: prepareForGroq(messages, model.includes('llama-4')),
+      messages: prepareForGroq(messages, readsImages(model)),
       temperature: opts.temperature ?? 0.6,
       max_tokens: opts.maxTokens ?? 500,
       response_format: opts.json ? { type: 'json_object' } : undefined,
       ...reasoningParams(model),
     };
-    const completion: any = await groqClient(keyIdx).chat.completions.create(body);
+    const completion: any = await withoutUnsupported(body, (b) => groqClient(keyIdx).chat.completions.create(b));
     return completion?.choices?.[0]?.message?.content || '';
   },
 };
@@ -334,30 +368,97 @@ const geminiAdapter: ProviderAdapter = {
   },
 };
 
+// Cerebras (optional, 2026-11-29): OpenAI-style chat completions, on only when CEREBRAS_API_KEY is set.
+// Chain entries look like "cerebras:gpt-oss-120b"; the prefix is removed before calling the API.
+const CEREBRAS_URL = 'https://api.cerebras.ai/v1/chat/completions';
+const cerebrasModel = (m: string) => m.replace(/^cerebras:/, '');
+const httpError = async (r: Response) => {
+  const text = await r.text().catch(() => '');
+  const h: Record<string, string> = {};
+  r.headers.forEach((v, k) => { h[k] = v; });
+  return Object.assign(new Error(`cerebras ${r.status}: ${text.slice(0, 200)}`), { status: r.status, headers: h });
+};
+const cerebrasBody = (model: string, messages: LlmMessage[], opts: CallOpts, stream: boolean) => ({
+  model: cerebrasModel(model),
+  messages: messages.map((m) => ({ role: m.role, content: textOnly(m.content) })),
+  temperature: opts.temperature ?? 0.7,
+  max_completion_tokens: opts.maxTokens ?? (stream ? 1024 : 500),
+  stream,
+  ...(opts.json && !stream ? { response_format: { type: 'json_object' } } : {}),
+  ...(/gpt-oss/.test(model) ? { reasoning_effort: opts.onReasoning ? 'medium' : 'low' } : {}),
+});
+const cerebrasSend = (keyIdx: number, body: any) => fetch(CEREBRAS_URL, {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${cerebrasKeys[keyIdx]}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+}).then(async (r) => { if (!r.ok) throw await httpError(r); return r; });
+
+const cerebrasAdapter: ProviderAdapter = {
+  async *stream(model, keyIdx, messages, opts) {
+    const r = await withoutUnsupported(cerebrasBody(model, messages, opts, true), (b) => cerebrasSend(keyIdx, b));
+    const reader = (r.body as any).getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    let finish = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') continue;
+        let chunk: any;
+        try { chunk = JSON.parse(data); } catch { continue; }
+        const c = chunk?.choices?.[0];
+        if (c?.finish_reason) finish = String(c.finish_reason);
+        if (c?.delta?.reasoning) yield { reasoning: String(c.delta.reasoning) };
+        if (c?.delta?.content) yield String(c.delta.content);
+      }
+    }
+    opts.onFinish?.(finish === 'length' ? 'length' : 'stop');
+  },
+  async complete(model, keyIdx, messages, opts) {
+    const r = await withoutUnsupported(cerebrasBody(model, messages, opts, false), (b) => cerebrasSend(keyIdx, b));
+    const j: any = await r.json();
+    return j?.choices?.[0]?.message?.content || '';
+  },
+};
+
 // Adapters are swappable for tests.
-const adapters = { groq: groqAdapter, gemini: geminiAdapter };
-export const _setAdaptersForTest = (a: Partial<typeof adapters>, keys?: { groq?: number; gemini?: number }) => {
+const adapters = { groq: groqAdapter, gemini: geminiAdapter, cerebras: cerebrasAdapter };
+export const _setAdaptersForTest = (a: Partial<typeof adapters>, keys?: { groq?: number; gemini?: number; cerebras?: number }) => {
   Object.assign(adapters, a);
   if (keys?.groq !== undefined) groqKeys.splice(0, groqKeys.length, ...Array(keys.groq).fill('test'));
   if (keys?.gemini !== undefined) geminiKeys.splice(0, geminiKeys.length, ...Array(keys.gemini).fill('test'));
+  if (keys?.cerebras !== undefined) cerebrasKeys.splice(0, cerebrasKeys.length, ...Array(keys.cerebras).fill('test'));
 };
 
-type Attempt = { provider: 'groq' | 'gemini'; model: string; keyIdx: number };
+type Provider = 'groq' | 'gemini' | 'cerebras';
+type Attempt = { provider: Provider; model: string; keyIdx: number };
+const providerOf = (model: string): Provider => (model.startsWith('cerebras:') ? 'cerebras' : 'groq');
+const keysFor = (model: string) => (providerOf(model) === 'cerebras' ? cerebrasKeys.length : groqKeys.length);
+
+/** Images go to the vision chain; anything else stays on its own task. */
+const effectiveTask = (task: Task, messages: LlmMessage[]): Task =>
+  (task === 'chat' || task === 'chat_lite') && hasImages(messages) ? 'vision' : task;
 
 const plan = (task: Task, messages: LlmMessage[]): Attempt[] => {
-  const effective: Task = task === 'chat' && hasImages(messages) ? 'vision' : task;
-  const groqAttempts: Attempt[] = candidates(MODEL_CHAINS[effective], groqKeys.length).map((c) => ({ provider: 'groq', ...c }));
+  const chainAttempts: Attempt[] = candidates(MODEL_CHAINS[effectiveTask(task, messages)], keysFor, MAX_KEYS_PER_MODEL)
+    .map((c) => ({ provider: providerOf(c.model), ...c }));
   const geminiAttempts: Attempt[] = candidates([GEMINI_FALLBACK_MODEL], geminiKeys.length)
     .slice(0, 1)
     .map((c) => ({ provider: 'gemini', ...c }));
   // Reserve the last slot for Gemini so a Groq-wide outage still gets an answer.
-  return [...groqAttempts.slice(0, MAX_ATTEMPTS - geminiAttempts.length), ...geminiAttempts];
+  return [...chainAttempts.slice(0, MAX_ATTEMPTS - geminiAttempts.length), ...geminiAttempts];
 };
 
 /** ms until the soonest cooling (key, model) pair of this task is usable again, or null if none is cooling. */
 const soonestRecovery = (task: Task, messages: LlmMessage[]): number | null => {
-  const effective: Task = task === 'chat' && hasImages(messages) ? 'vision' : task;
-  const models = new Set(MODEL_CHAINS[effective]);
+  const models = new Set(MODEL_CHAINS[effectiveTask(task, messages)]);
   let best: number | null = null;
   const t = now();
   for (const [k, until] of cooldownUntil) {

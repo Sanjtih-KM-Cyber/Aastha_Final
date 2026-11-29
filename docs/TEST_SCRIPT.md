@@ -138,6 +138,12 @@
 49at. [ ] Reply to one of HER older messages ("what did you have for dinner?") with "maggi" → she clearly answers about dinner (the quote reached her).
 49au. [ ] At night ask "what time is it for you / is it late?" → she knows it's night (right day too). After a reset, the first chats feel like a fun friend (her own takes, light teasing), not an interview of questions.
 49av. [ ] Old account: Settings → Connection → Move to another account → Export → file saved / share sheet. Sign in with another email → Import that file → "now remembers …"; What Aastha remembers shows the facts; she knows you in chat. Import again → "already knew all of that".
+49aw. [ ] First open after the update: "We've updated our Terms" once. Settings → Plan shows Free "40 messages and 3 photos every 24 hours", Pro ₹99 with the 5 perks, Voice Pass ₹39 "20 voice notes and about 20 minutes of voice calls".
+49ax. [ ] Free account: send the 41st message of the day → no reply bubble, a pill "That's today's 40 messages… back at <time>" with Get Pro → opens Settings on Plan. A message about wanting to hurt yourself still gets a reply.
+49ay. [ ] Free account: 4th photo of the day → pill "That's today's 3 photos…". The photo button is never greyed out any more.
+49az. [ ] Free account: Jam → 30 and 45 min show "· Pro" with a lock → tap opens Plan. Pro account: all three work.
+49ba. [ ] Pro account: ask for voice notes → natural Indian voice for the first 10 of the day, then the standard voice. Free: 2 voice notes in the standard voice, then text only.
+49bb. [ ] Over a few days of normal chat: "couldn't reply just now" should be rare. On Render → Logs, lines starting "[LLM]" show which models fail (send them to me if it still happens).
 49. [ ] Settings → Data & Privacy → Export: name, date of birth, city, avatar come out readable.
 
 ## 16. Crash reporting (only if `SENTRY_DSN` / `VITE_SENTRY_DSN` are set)

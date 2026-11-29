@@ -23,6 +23,7 @@ import { followUpPromptLine, followUpsAroundNow, markFollowUps } from '../servic
 import { cleanTimeZone } from '../utils/timeZone';
 import { describeGap, describeNow, KEEP_AFTER_LONG_GAP } from '../services/timeGap';
 import { repliesForModel } from '../services/replyQuote';
+import { FREE_DAILY_MESSAGES, FREE_BEST_MODEL_MESSAGES, FREE_DAILY_PHOTOS, isProUser, factLimit, messagesLeft, voiceFor, hasVoicePass, monthKey } from '../utils/plans';
 import { openQuotaWindow, quotaResetsAt } from '../utils/dailyReset';
 import { createHumanizer, humanize, trimToLastSentence } from '../services/humanize';
 import { suggestReplies, makeNickname, nicknamePromptLine, nudgeInstruction, NudgeReason } from '../services/companionExtras';
@@ -117,6 +118,24 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // SAFETY FIRST (S9): deterministic check on every message, before any LLM.
     // (The old path returned plain JSON on an SSE stream, so the app silently dropped the helpline message.)
     const risk = typeof message === 'string' ? assessRisk(message) : 'none';
+
+    // FREE PLAN LIMITS (utils/plans.ts). A crisis message ALWAYS gets through, whatever the plan.
+    const pro = isProUser(user);
+    const hasPhoto = !!(images && images.length);
+    const endWithLimit = async (kind: 'messages' | 'photos') => {
+        openQuotaWindow(user);
+        // keep what they wrote (it's in the chat when they come back, and a later resend isn't saved twice)
+        if (kind === 'messages' && typeof message === 'string' && message.trim() && !audio) {
+            await appendMessages(userId, [{ role: 'user', content: encrypt(message), voice_note: undefined }]).catch(() => []);
+        }
+        await user.save().catch(() => {});
+        (res as any).write(`data: ${JSON.stringify({ type: 'limit', kind, limit: kind === 'photos' ? FREE_DAILY_PHOTOS : FREE_DAILY_MESSAGES, resetsAt: quotaResetsAt(user) })}\n\n`);
+        (res as any).write('data: [DONE]\n\n');
+        (res as any).end();
+    };
+    if (!pro && risk !== 'crisis' && Number(user.dailyMessageCount || 0) >= FREE_DAILY_MESSAGES) return endWithLimit('messages');
+    if (!pro && risk !== 'crisis' && hasPhoto && Number((user as any).dailyImageCount || 0) >= FREE_DAILY_PHOTOS) return endWithLimit('photos');
+    if (hasPhoto) (user as any).dailyImageCount = Number((user as any).dailyImageCount || 0) + 1;
     if (risk !== 'none') {
         (res as any).write(`data: ${JSON.stringify({ type: 'safety', level: risk, helplines: HELPLINES })}\n\n`);
         if (risk === 'crisis') {
@@ -164,7 +183,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     let provider: 'GROQ_70B' | 'GROQ_8B_VOICE' | 'WORKHORSE_120B';
     const isPro = user.isPro || (user.subscriptionExpiresAt && new Date(user.subscriptionExpiresAt) > new Date());
     const msgCount = Number(user.dailyMessageCount || 0);
-    const isWithinFreeTier = msgCount <= 15; // Increased buffer to fix "immediate eco mode" perception
+    const isWithinFreeTier = msgCount < FREE_BEST_MODEL_MESSAGES; // free: the best model first for this many a window
 
     // Check Voice Mode (Priority)
     if (isVoiceMode) {
@@ -295,7 +314,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // =================================================================================
     const currentPersona = user.persona as string;
     const isAastik = currentPersona === 'aarav' || currentPersona === 'aastik';
-    const voiceAvailable = !!(isPro || (user.voiceTopUpExpires && new Date(user.voiceTopUpExpires) > new Date()) || (user.dailyVoiceCount || 0) < 2);
+    const voiceAvailable = voiceFor(user, false).allowed;
 
     // GIF reactions: only in light moments, never in crisis/concern, clone or voice calls, and only if the user hasn't turned them off.
     // "What landed" (reactions) + a dated thing they mentioned that is happening around now (7.4)
@@ -320,7 +339,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
         userName: userName || 'Friend',
         userMood: subconscious.mood || 'neutral',
         innerNote: subconscious.internal_monologue || undefined,
-        facts: userFacts.slice(-25),
+        facts: userFacts.slice(-factLimit(user)),
         summary: decryptedSummary || undefined,
         timeContext: nowLine,
         gapLine: timeGap.line,
@@ -358,7 +377,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
             userName: userName || 'Friend',
             userMood: subconscious.mood || 'neutral',
             innerNote: subconscious.internal_monologue || undefined,
-            facts: userFacts.slice(-25),
+            facts: userFacts.slice(-factLimit(user)),
             summary: decryptedSummary || undefined,
             timeContext: nowLine,
             gapLine: timeGap.line,
@@ -381,7 +400,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     }
 
     // Messages left AFTER this one (msgCount was read before the increment above → pill lagged by one).
-    const creditsDisplay = isPro ? '∞' : Math.max(0, 16 - Number(user.dailyMessageCount || 0));
+    const creditsDisplay = isPro ? '∞' : messagesLeft(user);
 
     (res as any).write(`data: ${JSON.stringify({ 
         meta: { 
@@ -425,6 +444,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
             : Math.round((userWords <= 6 ? 600 : userWords <= 30 ? 850 : 1200) * (nonLatin ? 2 : 1));
         const stream = streamReply(generationHistory, systemPrompt, {
             maxTokens: replyBudget,
+            lite: !isPro && !isWithinFreeTier, // free after 15 messages: smaller model first (utils/plans.ts)
             onFinish: (r) => { finishReason = r; },
             voiceTags: risk !== 'crisis' && !useClone,
             think,
@@ -496,9 +516,9 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
 
     // Force Audio if Mood is High Emotion
     const isEmotional = risk !== 'crisis' && ['sad', 'crying', 'angry', 'concerned'].includes(subconscious.mood || '');
-    // Voice Pass (₹19 / 24h) = unlimited voice while active; otherwise 2 free voice notes per day.
-    const hasVoicePass = !!user.voiceTopUpExpires && new Date(user.voiceTopUpExpires) > new Date();
-    const hasVoiceQuota = hasVoicePass || (user.dailyVoiceCount || 0) < 2;
+    // Who gets which voice, how often (utils/plans.ts voiceFor): Free 2 notes standard voice, Pro 10 Indian (100/month) then
+    // standard, Voice Pass 20 notes + ~20 min of calls Indian then standard.
+    const voiceRule = voiceFor(user, !!isVoiceMode, cleanTextForTTS(fullTextResponse).length);
 
     // Explicit User Intent (e.g. "Send voice note", "Speak to me")
     const explicitVoiceIntent = /(voice note|speak|say it|tell me|talk)/i.test(newUserMsgContent as string);
@@ -507,7 +527,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // 1. Voice Mode is ACTIVE (isVoiceMode)
     // 2. OR User explicitly asked for it
     // 3. OR Mood is deeply emotional (Sad/Crying only)
-    const shouldGenerateAudio = ((isVoiceMode || explicitVoiceIntent || isEmotional) && (isPro || hasVoiceQuota)) && fullTextResponse.trim().length > 0;
+    const shouldGenerateAudio = ((isVoiceMode || explicitVoiceIntent || isEmotional) && voiceRule.allowed) && fullTextResponse.trim().length > 0;
     let savedAudioUrl: string | undefined;
 
     if (shouldGenerateAudio) {
@@ -521,7 +541,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
                 const withVoice: any = await User.findById(userId).select('+cloneMode.voiceSample').lean();
                 cloneVoice = decodeVoiceSample(withVoice?.cloneMode?.voiceSample);
             }
-            const audioBuffer = await brainService.generateSpeech(textToSpeak.slice(0, 4000) /* brain_server trims at a sentence boundary */, cloneVoice, targetPersona, useClone ? undefined : styleDescription, user.preferredLanguage);
+            const audioBuffer = await brainService.generateSpeech(textToSpeak.slice(0, 4000) /* brain_server trims at a sentence boundary */, cloneVoice, targetPersona, useClone ? undefined : styleDescription, user.preferredLanguage, { indian: voiceRule.indian });
 
             if (audioBuffer) {
                 const audioId = `vn-${crypto.randomUUID()}`; // unguessable: the stream URL is the only access key
@@ -529,7 +549,14 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
                 savedAudioUrl = `/api/ai/stream/${audioId}`;
                 (res as any).write(`data: ${JSON.stringify({ voice_audio: savedAudioUrl, voice_note: savedAudioUrl })}\n\n`);
 
-                user.dailyVoiceCount = (user.dailyVoiceCount || 0) + 1;
+                if (isVoiceMode) (user as any).dailyCallChars = Number((user as any).dailyCallChars || 0) + (voiceRule.indian ? textToSpeak.length : 0);
+                else user.dailyVoiceCount = (user.dailyVoiceCount || 0) + 1;
+                // Pro's monthly Indian-voice ceiling (not counted while a Voice Pass pays for it)
+                if (!isVoiceMode && voiceRule.indian && isPro && !hasVoicePass(user)) {
+                    const k = monthKey(), pv: any = (user as any).proVoiceMonth || {};
+                    (user as any).proVoiceMonth = { key: k, count: (pv.key === k ? Number(pv.count || 0) : 0) + 1 };
+                }
+                openQuotaWindow(user);
                 await user.save();
             } else {
                 (res as any).write(`data: ${JSON.stringify({ meta: { voice_status: "failed" } })}\n\n`);
@@ -707,7 +734,7 @@ const writeNudge = async (user: any, recent: any[], last: any, reason: NudgeReas
 You're texting your friend ${String(user.name || '').split(' ')[0] || 'them'}. Write like a real friend texting: short, natural, no assistant filler, at most one emoji and only if they use them. Reply in the language and script they use.${effectiveLevel(user.bond) >= 4 && nick.value && !nick.off ? ` You sometimes call them "${nick.value}".` : ''}
 It's ${describeNow(new Date(), user.timeZone)} for them right now.
 ${nudgeInstruction(reason, last.userReaction)}`;
-    const text = (await completeChat([{ role: 'system', content: system }, ...history], { task: 'chat', temperature: 0.9, maxTokens: 120 }))
+    const text = (await completeChat([{ role: 'system', content: system }, ...history], { task: 'side', temperature: 0.9, maxTokens: 120 }))
         .replace(/<[^>]+>/g, '').replace(/\[[A-Z]+:[^\]]*\]/g, '').trim().slice(0, 300);
     return humanize(text);
 };

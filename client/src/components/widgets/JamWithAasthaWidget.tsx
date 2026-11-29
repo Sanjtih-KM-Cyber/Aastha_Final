@@ -5,7 +5,7 @@ import { DraggableWindow } from '../layout/DraggableWindow';
 import { 
   Play, Pause, SkipForward, SkipBack, Repeat, Search, 
   Disc, Sparkles, ListMusic, X, Settings,
-  Music, Volume2, Volume1, VolumeX, Check, Loader2
+  Music, Volume2, Volume1, VolumeX, Check, Loader2, Lock
 } from 'lucide-react';
 import { Icons } from '../../design/icons';
 import { Button, IconButton, Chip } from '../../design/ui';
@@ -238,7 +238,9 @@ export const JamWithAasthaWidget: React.FC<JamWidgetProps> = ({ isOpen, onClose,
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>([]);
   const [selectedMoods, setSelectedMoods] = useState<string[]>([]);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
-  const [targetDuration, setTargetDuration] = useState<number>(30); // minutes (15 / 30 / 45)
+  // Free: 15 min sessions, Pro: 30 / 45 (owner, 2026-11-29; server caps it too)
+  const isPro = !!(user as any)?.isPro || (!!(user as any)?.subscriptionExpiresAt && new Date((user as any).subscriptionExpiresAt) > new Date());
+  const [targetDuration, setTargetDuration] = useState<number>(isPro ? 30 : 15); // minutes (15 / 30 / 45)
   // Short message under the search bar (replaces alert() pop-ups)
   const [notice, setNoticeText] = useState<string | null>(null);
   const [noticeAction, setNoticeAction] = useState<{ label: string; run: () => void } | null>(null);
@@ -732,7 +734,7 @@ export const JamWithAasthaWidget: React.FC<JamWidgetProps> = ({ isOpen, onClose,
               genres: genresToSend,
               year: overrideYear,
               specific_songs: specificSongs,
-              duration: targetDuration
+              duration: isPro ? targetDuration : Math.min(targetDuration, 15)
           });
           
           if (res.data && Array.isArray(res.data)) {
@@ -862,12 +864,16 @@ export const JamWithAasthaWidget: React.FC<JamWidgetProps> = ({ isOpen, onClose,
                         <div>
                             <h4 className="text-sm font-medium text-md-primary mb-2 px-1">How long</h4>
                             <div className="flex flex-wrap gap-2">
-                              {SESSION_LENGTHS.map((m) => (
-                                <Chip key={m} selected={targetDuration === m} onClick={() => setTargetDuration(m)}
-                                  icon={targetDuration === m ? <Check size={14} /> : undefined}>
-                                  {m} min
-                                </Chip>
-                              ))}
+                              {SESSION_LENGTHS.map((m) => {
+                                const locked = !isPro && m > 15;
+                                return (
+                                  <Chip key={m} selected={targetDuration === m}
+                                    onClick={() => locked ? window.dispatchEvent(new Event('aastha:open-pro')) : setTargetDuration(m)}
+                                    icon={targetDuration === m ? <Check size={14} /> : locked ? <Lock size={13} /> : undefined}>
+                                    {m} min{locked ? ' · Pro' : ''}
+                                  </Chip>
+                                );
+                              })}
                             </div>
                             <p className="text-[11px] text-md-on-surface-variant mt-2 px-1">About {Math.max(4, Math.round(targetDuration / 3.5))} songs. Turn on Repeat all to keep it going.</p>
                         </div>

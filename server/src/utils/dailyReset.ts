@@ -1,8 +1,8 @@
 /**
  * Daily quotas, rolling 24-hour window (owner decision 2026-11-22; replaces the IST-midnight reset of R8).
  *
- * - The window OPENS with the first counted message (`openQuotaWindow`) and the quotas (16 messages,
- *   2 voice notes, clone replies…) refill exactly 24 h later. Fair for bursts and slow chatters alike.
+ * - The window OPENS with the first counted message (`openQuotaWindow`) and the quotas (40 messages,
+ *   3 photos, 2 voice notes, clone replies…, see utils/plans.ts) refill exactly 24 h later. Fair for bursts and slow chatters alike.
  * - Only the SERVER clock is used. Changing the phone's time or time zone can't refill anything.
  * - One place for all of it, called from `protect`, login and getMe (still at most one write per window).
  */
@@ -18,6 +18,8 @@ export const istDayKey = (d: Date): string => {
 const resetCounters = (user: any, now: Date) => {
   user.dailyMessageCount = 0;
   user.dailyVoiceCount = 0;
+  user.dailyImageCount = 0;
+  user.dailyCallChars = 0;
   user.dailyPremiumUsage = 0;
   user.dailyGeminiCount = 0;
   user.dailyGroqCount = 0;
@@ -28,7 +30,7 @@ const resetCounters = (user: any, now: Date) => {
 };
 
 const hasUsage = (user: any) =>
-  (user.dailyMessageCount || 0) > 0 || (user.dailyVoiceCount || 0) > 0 || (user.cloneMode?.usageCount || 0) > 0;
+  (user.dailyMessageCount || 0) > 0 || (user.dailyVoiceCount || 0) > 0 || (user.dailyImageCount || 0) > 0 || (user.cloneMode?.usageCount || 0) > 0;
 
 /**
  * Refill if the current 24 h window has ended. Mutates `user` in memory; returns true when something

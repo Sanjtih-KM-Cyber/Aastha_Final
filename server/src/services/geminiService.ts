@@ -87,7 +87,7 @@ Rules: 1–2 sentences. Plain text, no subject line. No guilt, no "I missed you 
 Make it clear there's no pressure to reply, you're just around if they want to talk.`;
 
     try {
-        const text = await completeChat([{ role: 'user', content: prompt }], { task: 'chat', temperature: 0.8, maxTokens: 120 });
+        const text = await completeChat([{ role: 'user', content: prompt }], { task: 'side', temperature: 0.8, maxTokens: 120 });
         return text.trim();
     } catch (error) {
         console.error("[Ghost] Email generation error:", error);
@@ -101,7 +101,7 @@ Make it clear there's no pressure to reply, you're just around if they want to t
 // 5. AI HELPERS, all via services/llm.ts (failover, cooldowns, no direct Gemini calls)
 // ==========================================
 const ask = (prompt: string, opts: { json?: boolean; maxTokens?: number; temperature?: number } = {}) =>
-    completeChat([{ role: 'user', content: prompt }], { task: 'chat', temperature: opts.temperature ?? 0.5, maxTokens: opts.maxTokens ?? 600, json: opts.json });
+    completeChat([{ role: 'user', content: prompt }], { task: 'side', temperature: opts.temperature ?? 0.5, maxTokens: opts.maxTokens ?? 600, json: opts.json });
 
 const parseJson = <T>(text: string, fallback: T): T => {
     try { return JSON.parse(text); } catch { /* fall through */ }

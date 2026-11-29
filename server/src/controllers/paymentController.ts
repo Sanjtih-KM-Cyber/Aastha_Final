@@ -26,8 +26,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 type PlanKey = 'pro' | 'voice';
 
 const PLANS: Record<PlanKey, { orderNote: string; amountPaise: number; durationDays: number; label: string }> = {
-  pro: { orderNote: 'early_bird_pro', amountPaise: 4900, durationDays: 30, label: 'Pro Access Activated' },
-  voice: { orderNote: 'voice_topup', amountPaise: 1900, durationDays: 1, label: 'Voice Pass Activated' },
+  // 2026-11-29 (owner): Pro ₹49 → ₹99, Voice Pass ₹19 → ₹39 (20 voice notes + ~20 min of calls, utils/plans.ts)
+  pro: { orderNote: 'early_bird_pro', amountPaise: 9900, durationDays: 30, label: 'Pro Access Activated' },
+  voice: { orderNote: 'voice_topup', amountPaise: 3900, durationDays: 1, label: 'Voice Pass Activated' },
 };
 
 const planFromOrderNote = (note: unknown): PlanKey | null => {
@@ -68,10 +69,10 @@ const createOrderFor = async (req: AuthRequest, res: Response, plan: PlanKey) =>
   }
 };
 
-// POST /api/users/create-order  (Pro: ₹49 / 30 days)
+// POST /api/users/create-order  (Pro: ₹99 / 30 days)
 export const createOrder = (req: AuthRequest, res: Response) => createOrderFor(req, res, 'pro');
 
-// POST /api/users/create-voice-order  (Voice Pass: ₹19 / 1 day)
+// POST /api/users/create-voice-order  (Voice Pass: ₹39 / 1 day)
 export const createVoiceOrder = (req: AuthRequest, res: Response) => createOrderFor(req, res, 'voice');
 
 const safeEqualHex = (a: string, b: string): boolean => {
@@ -116,7 +117,9 @@ export const verifyPayment = async (req: AuthRequest, res: Response) => {
     }
 
     const plan = planFromOrderNote(order.notes?.plan);
-    if (!plan || Number(order.amount) !== PLANS[plan].amountPaise) {
+    // An order opened at the old price just before the change still completes
+    const OLD_PRICE: Record<PlanKey, number> = { pro: 4900, voice: 1900 };
+    if (!plan || (Number(order.amount) !== PLANS[plan].amountPaise && Number(order.amount) !== OLD_PRICE[plan])) {
       console.error(`[Payment] Order ${razorpay_order_id} has unknown plan/amount`, order.notes, order.amount);
       return (res as any).status(400).json({ success: false, message: 'Unrecognised plan.' });
     }

@@ -144,12 +144,12 @@ const toLlmMessages = (history: ChatMessage[], systemPrompt: string): LlmMessage
 export async function* streamReply(
     history: ChatMessage[],
     systemPrompt: string,
-    opts: { maxTokens?: number; voiceTags?: boolean; think?: boolean; onReasoning?: (t: string) => void; onFinish?: (r: FinishReason) => void } = {}
+    opts: { maxTokens?: number; voiceTags?: boolean; think?: boolean; lite?: boolean; onReasoning?: (t: string) => void; onFinish?: (r: FinishReason) => void } = {}
 ) {
     const prompt = opts.voiceTags ? `${systemPrompt}\n${VOICE_TAG_INSTRUCTIONS}` : systemPrompt;
     const hasImages = history.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url'));
     // Think mode uses reasoning models (text only); images always go to the vision chain.
-    const task = opts.think && !hasImages ? 'think' : 'chat';
+    const task = opts.think && !hasImages ? 'think' : opts.lite ? 'chat_lite' : 'chat';
     yield* streamChat(toLlmMessages(history, prompt), {
         task,
         temperature: task === 'think' ? 0.6 : 0.85, // a little more natural variety (less 'assistant-flat')

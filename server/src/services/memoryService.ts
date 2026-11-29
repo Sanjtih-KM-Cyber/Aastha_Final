@@ -6,6 +6,7 @@
  *   de-duplicated and capped.
  * - No gender/identity inference (S14).
  */
+import { factLimit } from '../utils/plans';
 import User from '../models/User';
 import { completeChat } from './llm';
 import { encrypt, decrypt } from '../utils/serverEncryption';
@@ -48,7 +49,7 @@ Rules:
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').replace(/[.!]+$/, '').trim();
 
 /** Pure merge step (exported for tests). */
-export const mergeFacts = (existing: string[], update: MemoryUpdate): string[] => {
+export const mergeFacts = (existing: string[], update: MemoryUpdate, max = MAX_FACTS): string[] => {
   const outdated = new Set((update.outdated_facts || []).map(norm));
   const kept = existing.filter((f) => !outdated.has(norm(f)));
   const seen = new Set(kept.map(norm));
@@ -58,11 +59,11 @@ export const mergeFacts = (existing: string[], update: MemoryUpdate): string[] =
     seen.add(norm(f));
     kept.push(f);
   }
-  return kept.slice(-MAX_FACTS); // keep the most recent
+  return kept.slice(-max); // keep the most recent
 };
 
 export const updateMemory = async (userId: string, recentTurns: MemoryTurn[]): Promise<void> => {
-  const user = await User.findById(userId).select('facts memorySummary timeZone memoryEditedAt +forgottenFacts');
+  const user = await User.findById(userId).select('facts memorySummary timeZone memoryEditedAt isPro subscriptionExpiresAt +forgottenFacts');
   if (!user) return;
 
   const knownFacts = (user.facts || []).map((f) => decrypt(f)).filter(Boolean);
@@ -81,7 +82,7 @@ export const updateMemory = async (userId: string, recentTurns: MemoryTurn[]): P
         content: `Today: ${dayKeyIn(new Date(), tzOrDefault((user as any).timeZone))} (${weekdayIn(new Date(), tzOrDefault((user as any).timeZone))}, the user's local date)\nPrevious summary: ${previousSummary || '(none)'}\nKnown facts: ${JSON.stringify(knownFacts)}\n\nNEW messages:\n${transcript}`,
       },
     ],
-    { task: 'chat', temperature: 0.2, maxTokens: 600, json: true }
+    { task: 'side', temperature: 0.2, maxTokens: 600, json: true }
   );
 
   let update: MemoryUpdate;
@@ -94,7 +95,8 @@ export const updateMemory = async (userId: string, recentTurns: MemoryTurn[]): P
   }
 
   // Facts the user deleted in "What Aastha remembers" are never re-learned
-  const facts = withoutForgotten(mergeFacts(knownFacts, update), (user as any).forgottenFacts || []);
+  // Free remembers 15 things, Pro 40 (utils/plans.ts)
+  const facts = withoutForgotten(mergeFacts(knownFacts, update, factLimit(user)), (user as any).forgottenFacts || []);
   const summary = typeof update.summary === 'string' && update.summary.trim() ? update.summary.trim() : previousSummary;
 
   // Only if the user didn't edit their memory while the model was thinking (their edit wins; next update catches up)

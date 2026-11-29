@@ -252,8 +252,10 @@ export const TERMS: LegalSection[] = [
     id: 'plans', title: '8. Plans and payments', body: (<>
       <UL>
         <li><B>Free:</B> 16 messages and 2 voice notes per 24 hours, counted from your first message; after that, replies continue in a lighter “Eco” mode. Limits may change with notice in the app.</li>
-        <li><B>Pro, ₹49 for 30 days:</B> unlimited chat on the best models, image understanding and voice mode, for 30 days from purchase. Buying again adds 30 days.</li>
-        <li><B>Voice Pass, ₹19 for 24 hours:</B> unlimited voice calls and voice notes for 24 hours from purchase. Buying again adds 24 hours.</li>
+        <li><B>Free:</B> 40 messages and 3 photos every 24 hours, 2 voice notes a day in the standard voice, and the first weekly letter. Safety support, helplines, the app lock, data export and account deletion are always free.</li>
+        <li><B>Pro, ₹99 for 30 days:</B> unlimited messages with priority on the best model, unlimited photos, a longer memory, every weekly letter, longer music sessions, and 10 voice notes a day in the Indian voice (up to 100 a month, then the standard voice), for 30 days from purchase. Buying again adds 30 days.</li>
+        <li><B>Voice Pass, ₹39 for 24 hours:</B> 20 voice notes and about 20 minutes of voice calls in the Indian voice, then the standard voice, for 24 hours from purchase. Buying again adds 24 hours.</li>
+        <li>Prices and limits may change for future purchases; what you already bought keeps the terms it was sold with.</li>
         <li>These are <B>one-time payments and do not renew automatically</B>. Prices are in Indian Rupees and include applicable taxes unless shown otherwise.</li>
         <li>Payments are processed by Razorpay under its terms. Your plan starts when the payment is confirmed.</li>
         <li>Fair use applies: we may limit automated, abusive or excessive use that harms the Service for others.</li>

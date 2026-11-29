@@ -6,6 +6,7 @@ import { getRecentMessages } from '../services/messageStore';
 import Diary from '../models/Diary';
 import { extractThemeFromImage, getMusicRecommendation, analyzeDiaryEntries, analyzeChatHistory, getVibePlaylist, songsForMinutes } from '../services/geminiService';
 import { decrypt } from '../utils/serverEncryption';
+import { isProUser } from '../utils/plans';
 
 // --- Helper: Internal YouTube Search ---
 // Defined ONCE here and used below
@@ -84,7 +85,10 @@ export const generateVibePlaylist = async (req: AuthRequest, res: Response) => {
     try {
         if (!req.user) return (res as any).status(401).json({ message: 'Unauthorized' });
         
-        const { languages, moods, genres, duration, year, specific_songs } = req.body; // Received from frontend
+        const { languages, moods, genres, year, specific_songs } = req.body; // Received from frontend
+        // Free: 15 min sessions, Pro: up to 45 (utils/plans.ts)
+        const asked = Number(req.body?.duration) || 30;
+        const duration = isProUser(req.user) ? asked : Math.min(asked, 15);
 
         // 1. Get Chat History
         const recentMessages = (await getRecentMessages(req.user._id, 15)).map(m => ({
