@@ -28,6 +28,10 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
 
+      # Caches Gradle downloads between builds (far fewer requests to Maven Central, faster builds)
+      - name: Setup Gradle (download cache)
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Install Dependencies (exact versions from lockfile)
         working-directory: client
         run: npm ci
@@ -68,7 +72,13 @@ jobs:
         working-directory: client/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          # Maven Central sometimes answers 429 Too Many Requests to shared runners: try up to 3 times
+          for i in 1 2 3; do
+            ./gradlew assembleDebug && exit 0
+            echo "::warning::Gradle build attempt $i failed, retrying in $((i * 30)) s"
+            sleep $((i * 30))
+          done
+          exit 1
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
