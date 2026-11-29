@@ -41,3 +41,6 @@ brain_server/temp_ref*.wav
 *.njsproj
 *.sln
 *.sw?
+
+# APKs are built by GitHub Actions, never committed
+*.apk
