@@ -1,6 +1,8 @@
 import { MiniMarkdown, stripMarkdown } from '../../utils/miniMarkdown';
 import { extractProposals, proposalLabel } from '../../utils/proposals';
 import { parseReply, shortQuote } from '../../utils/replyQuote';
+import { parsePhotoTag } from '../../utils/photos';
+import { Image as ImageIcon } from 'lucide-react';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Copy, Reply, Sparkles, Wand2, SmilePlus } from 'lucide-react';
@@ -30,6 +32,7 @@ interface MessageBubbleProps {
   isDeepThinking?: boolean;
   myReaction?: string | null;            // the user's emoji reaction on Aastha's message (7.4)
   onReact?: (emoji: string | null) => void;
+  images?: string[]; // photos you sent (this device), shown as thumbnails
 }
 
 export { QUICK_REACTIONS } from './ReactionPicker';
@@ -158,6 +161,7 @@ const MessageBubbleInner: React.FC<MessageBubbleProps> = ({
   onOpenWidget,
   searchQuery,
   isStreaming,
+  images,
   currentMatchIndex = -1,
   isMobile = false,
 }) => {
@@ -269,11 +273,13 @@ const MessageBubbleInner: React.FC<MessageBubbleProps> = ({
 
   // Parse Content for Proposals
   // A reply shows its quote as a small chip, first few words only, like WhatsApp (owner, 2026-11-29)
-  const { cleanText: visibleContent, proposals, reply } = useMemo(() => {
+  const { cleanText: visibleContent, proposals, reply, photos } = useMemo(() => {
       const r = parseReply(content);
       const text = r ? r.body : content;
-      if (isUser) return { cleanText: text, proposals: [] as ReturnType<typeof extractProposals>['proposals'], reply: r };
-      return { ...extractProposals(text, !!isStreaming), reply: r };
+      // "[Photo] caption" / "[2 photos] caption": the tag becomes a chip (or thumbnails), the caption stays
+      const ph = parsePhotoTag(text);
+      if (isUser) return { cleanText: ph ? ph.body : text, proposals: [] as ReturnType<typeof extractProposals>['proposals'], reply: r, photos: ph?.count || 0 };
+      return { ...extractProposals(text, !!isStreaming), reply: r, photos: 0 };
   }, [content, isUser, isStreaming]);
 
   const isThinking = isStreaming && (!visibleContent || visibleContent.length === 0);
@@ -488,6 +494,13 @@ const MessageBubbleInner: React.FC<MessageBubbleProps> = ({
               )}
             </details>
           )}
+          {images && images.length > 0 ? (
+            <div className={`mb-1.5 -mx-1 grid gap-1.5 ${images.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {images.map((src, k) => <img key={k} src={src} alt={`Photo ${k + 1}`} className="rounded-xl max-h-60 w-full object-cover" />)}
+            </div>
+          ) : photos > 0 ? (
+            <div className="mb-1 inline-flex items-center gap-1.5 text-xs opacity-75"><ImageIcon size={13} /> {photos > 1 ? `${photos} photos` : 'Photo'}</div>
+          ) : null}
           {reply && (
             <div className="mb-1.5 -mx-1 px-2.5 py-1.5 rounded-xl bg-black/20 border-l-2 border-md-primary/70 text-xs max-w-full overflow-hidden">
               <span className="block text-[11px] font-medium text-md-primary">{!reply.who ? 'Reply' : /^(myself|me)$/i.test(reply.who) ? 'You' : reply.who}</span>

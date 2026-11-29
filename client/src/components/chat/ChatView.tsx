@@ -26,6 +26,7 @@ import { useStreamingChat, StreamHttpError } from '../../hooks/useStreamingChat'
 import { planLabel } from '../../utils/plan';
 import { deviceTimeZone } from '../../utils/timeZone';
 import { makeReply, stripReply, shortQuote } from '../../utils/replyQuote';
+import { preparePhoto, PhotoError, MAX_PHOTOS, photoTag } from '../../utils/photos';
 import { useVoiceRecorder, formatClock } from '../../hooks/useVoiceRecorder';
 import { SettingsPanel } from '../settings/SettingsPanel';
 import { Capacitor } from '@capacitor/core';
@@ -45,6 +46,7 @@ interface ChatMessage {
   isLetter?: boolean;   // weekly letter (shown as a letter card)
   gif?: { url: string; width?: number; height?: number; title?: string; source?: string }; // GIF reaction
   myReaction?: string | null; // your ❤️ 😂 👍 on Aastha's reply (7.4)
+  images?: string[];          // photos you sent (this device only, shown as thumbnails; never cached)
 }
 
 interface ChatViewProps {
@@ -55,32 +57,7 @@ interface ChatViewProps {
 }
 
 // --- UTILS ---
-const compressImage = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            const img = new Image();
-            img.src = e.target?.result as string;
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                const MAX_WIDTH = 800;
-                const scaleSize = MAX_WIDTH / img.width;
-                canvas.width = MAX_WIDTH;
-                canvas.height = img.height * scaleSize;
-                const ctx = canvas.getContext('2d');
-                if (ctx) {
-                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                    resolve(canvas.toDataURL('image/jpeg', 0.7));
-                } else {
-                    reject(new Error("Canvas context is null"));
-                }
-            };
-            img.onerror = (err) => reject(err);
-        };
-        reader.onerror = (err) => reject(err);
-        reader.readAsDataURL(file);
-    });
-};
+// photos are prepared in utils/photos.ts (preparePhoto)
 
 const mapColorToTheme = (colorName: string): string => {
     const lower = colorName.toLowerCase().trim();
@@ -147,7 +124,21 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  // Up to 3 photos per message (utils/photos.ts). attachedImage / setAttachedImage stay for the older call sites.
+  const [attachedImages, setAttachedImages] = useState<string[]>([]);
+  const attachedImage = attachedImages[0] || null;
+  const setAttachedImage = (v: string | null) => setAttachedImages(v ? [v] : []);
+  const addPhotos = async (files: Blob[]) => {
+      const room = MAX_PHOTOS - attachedImages.length;
+      if (room <= 0) { toast(`Up to ${MAX_PHOTOS} photos in one message`, { icon: '📷' }); return; }
+      if (files.length > room) toast(`Up to ${MAX_PHOTOS} photos in one message, added the first ${room}`, { icon: '📷' });
+      const ready: string[] = [];
+      for (const f of files.slice(0, room)) {
+          try { ready.push(await preparePhoto(f)); }
+          catch (err) { setError(err instanceof PhotoError ? err.message : "Couldn't open that photo."); }
+      }
+      if (ready.length) setAttachedImages(prev => [...prev, ...ready].slice(0, MAX_PHOTOS));
+  };
 
   // --- DEBOUNCE STATE ---
   const [pendingMessages, setPendingMessages] = useState<string[]>([]);
@@ -872,14 +863,9 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
   };
 
   const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files;
-      if (files && files.length > 0) {
-          try {
-              const compressed = await compressImage(files[0]);
-              setAttachedImage(compressed);
-          } catch (err) { setError("Failed to process image."); }
-      }
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      const files = e.target.files ? Array.from(e.target.files) : [];
+      if (e.target) e.target.value = ''; // the same photo can be picked again
+      if (files.length) await addPhotos(files);
   };
 
 
@@ -909,16 +895,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
               e.preventDefault();
 
               const blob = items[i].getAsFile();
-              if (blob) {
-                  try {
-                      // Compress/Format image using existing util
-                      const compressed = await compressImage(blob);
-                      setAttachedImage(compressed);
-                  } catch (err) {
-                      setError("Failed to process pasted image.");
-                  }
-              }
-              return; // Stop after first image
+              if (blob) await addPhotos([blob]);
+              return; // one pasted image at a time
           }
       }
   };
@@ -1206,11 +1184,12 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
     // Construct UI Message
     let finalContent = textToSend;
     if (replyingTo) { finalContent = makeReply(replyingTo.text, replyingTo.who, textToSend); setReplyingTo(null); }
-    if (attachedImage || overrideImage) { finalContent = `[Image Attached] ${finalContent}`; }
+    const sendingImages: string[] = overrideImage ? [overrideImage] : attachedImages;
+    if (sendingImages.length) { finalContent = `${photoTag(sendingImages.length)} ${finalContent}`.trim(); }
     if (audioBlob) { finalContent = `[Voice Note]`; }
 
     // 1. UPDATE UI IMMEDIATELY (your voice note plays from the device until the server copy arrives)
-    const userMsg: ChatMessage = { role: 'user', content: finalContent, timestamp: Date.now(), id: `local-${Date.now()}`, ...(audioBlob ? { voice_note: URL.createObjectURL(audioBlob) } : {}) };
+    const userMsg: ChatMessage = { role: 'user', content: finalContent, timestamp: Date.now(), id: `local-${Date.now()}`, ...(audioBlob ? { voice_note: URL.createObjectURL(audioBlob) } : {}), ...(sendingImages.length ? { images: sendingImages } : {}) };
     const updatedMessages = [...messages, userMsg];
     const SLICE_LIMIT = 50;
     
@@ -1246,7 +1225,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
         setMessages(nextState.length > SLICE_LIMIT ? nextState.slice(nextState.length - SLICE_LIMIT) : nextState);
 
         // Fire API Immediately
-        const finalImages = overrideImage ? [overrideImage] : (attachedImage ? [attachedImage] : []);
+        const finalImages = sendingImages;
         await callChatAPI(allText, finalImages, audioBase64, isPermissionGrant, tempBotId, false, userMsg.id);
         return;
     }
@@ -1288,7 +1267,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
             });
         }
 
-        const finalImages = overrideImage ? [overrideImage] : (attachedImage ? [attachedImage] : []);
+        const finalImages = sendingImages;
         await callChatAPI(fullText, finalImages, audioBase64, false, tempBotId, !shouldShowBubble, userMsg.id);
     };
     debounceFireRef.current = fireSend;
@@ -1494,6 +1473,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                         timestamp={msg.timestamp}
                         reaction={msg.reaction}
                         voice_note={msg.voice_note} // Pass Voice Note
+                        images={msg.images}
                         reasoning={msg.reasoning}
                         isClone={msg.isClone}
                         isLetter={msg.isLetter}
@@ -1842,10 +1822,14 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                          <button onClick={() => setReplyingTo(null)} className="hover:text-white"><X size={14} /></button>
                      </motion.div>
                  )}
-                 {attachedImage && (
-                     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className="self-center relative group mb-1">
-                         <img src={attachedImage} alt="Attachment" className="h-24 rounded-xl border border-white/20 shadow-2xl" />
-                         <button onClick={() => setAttachedImage(null)} className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 shadow-md hover:bg-red-600 transition-colors"><X size={12} /></button>
+                 {attachedImages.length > 0 && (
+                     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className="self-center flex gap-3 mb-1">
+                         {attachedImages.map((src, k) => (
+                             <div key={k} className="relative">
+                                 <img src={src} alt={`Photo ${k + 1}`} className="h-24 w-24 object-cover rounded-xl border border-white/20 shadow-2xl" />
+                                 <button onClick={() => setAttachedImages(prev => prev.filter((_, j) => j !== k))} aria-label="Remove photo" className="absolute -top-2 -right-2 bg-md-error text-md-on-error rounded-full p-1 shadow-md"><X size={12} /></button>
+                             </div>
+                         ))}
                      </motion.div>
                  )}
              </AnimatePresence>
@@ -1912,7 +1896,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onMobileMenuClick, onOpenWid
                             <ImageIcon size={20} />
                         </button>
 
-                        <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={handleImageSelect} />
+                        <input type="file" ref={fileInputRef} className="hidden" accept="image/*" multiple onChange={handleImageSelect} />
                         <input type="file" ref={cameraInputRef} className="hidden" accept="image/*" capture="environment" onChange={handleImageSelect} />
 
                         {/* DICTATION MIC */}

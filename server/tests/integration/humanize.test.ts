@@ -41,6 +41,17 @@ check('a finished reply is left alone', trimToLastSentence('haha okay fair.') ==
 check('no full sentence at all → keep it, end with "…"', trimToLastSentence('honestly I was going to say that the') === 'honestly I was going to say that the…');
 check('a tiny first sentence isn\'t used to throw most of the reply away', trimToLastSentence('Ok. so the thing about long replies is that they can run into the limit and then') .endsWith('…'));
 
+// ---------------- Voice notes only when asked or in a real big moment (2026-11-29) ----------------
+const { voiceMoment } = require(`${SRV}/services/voiceMoments`);
+const vm = (text: string, o: any = {}) => voiceMoment({ text, ...o });
+check('voice: normal messages with "talk" / "tell me" are NOT voice notes', vm('can we talk about my day') === null && vm('tell me something fun') === null && vm('ugh angry at my boss', { mood: 'angry' }) === null);
+check('voice: asked for one → yes', vm('send me a voice note pls') === 'asked' && vm('i wanna hear your voice') === 'asked');
+check('voice: voice call → always', vm('hi', { isVoiceMode: true }) === 'call');
+check('voice: big celebration said with energy → yes', vm('I GOT THE JOB!!') === 'celebrate' && vm('i got the job') === null);
+const heavy = 'my grandmother passed away this morning and i keep thinking about all the summers at her place and i never called her enough and now i cant';
+check('voice: a heavy, long personal message on a very low mood → yes', vm(heavy, { mood: 'grieving' }) === 'heavy' && vm('sad today', { mood: 'sad' }) === null);
+check('voice: at most one on her own per day, never in a crisis', vm('I GOT THE JOB!!', { lastSpontaneousAt: new Date(Date.now() - 3_600_000) }) === null && vm('send me a voice note', { risk: 'crisis' }) === null);
+
 (async () => {
   // the model layer reports WHY a stream ended: a broken connection after some text is 'broken'
   const llm = require(`${SRV}/services/llm`);

@@ -146,6 +146,9 @@
 49bb. [ ] Over a few days of normal chat: "couldn't reply just now" should be rare. On Render → Logs, lines starting "[LLM]" show which models fail (send them to me if it still happens).
 49bc. [ ] Settings → Plan → Build your own: move each slider → the price changes at once (100 messages a day + 50 voice notes = ₹78). Unlimited messages + unlimited photos + Extras → "Pro gives you all of this… Get Pro instead". Buy a small Pro Max (test payment) → Your plan shows "Pro Max until …" with what's left; over 40 messages works; its voice notes come in the Indian voice and the "left" count goes down.
 49bd. [ ] Settings → Connection → Closeness: on Grow naturally it says "You've reached X. N points to Y." Pick Bestie → it says "You chose Bestie, so that's how Aastha talks to you now…"; back to Grow naturally → the reached line returns.
+49be. [ ] Send 1 photo, then 3 photos at once from the gallery, with and without a caption → thumbnails in your bubble, she talks about what's in them. A 4th in one message → "Up to 3 photos in one message". Reopen the app → your old photo messages show "Photo" / "3 photos" with the caption.
+49bf. [ ] A day of normal chat: no voice notes unless you ask ("send me a voice note") or it's a big moment (big good news with energy, or something heavy and long). Never two spontaneous ones in a day.
+49bg. [ ] New account (or after Start fresh): quick-reply chips for the first 3 messages, then never again.
 49. [ ] Settings → Data & Privacy → Export: name, date of birth, city, avatar come out readable.
 
 ## 16. Crash reporting (only if `SENTRY_DSN` / `VITE_SENTRY_DSN` are set)

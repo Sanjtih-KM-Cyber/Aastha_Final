@@ -218,6 +218,21 @@ const mockRes = () => {
   check('reply: the quoted message reaches the model as a clear note', String(lastUser?.content || '').startsWith('[Replying to their own earlier message: "what did you have for dinner?"]\nhello??'), lastUser);
   check('time: the prompt carries their real clock', /Their time right now: \w+day \d+ \w+, \d+:\d\d [AP]M/.test(seenMsgs[0]?.content || ''));
 
+  // ---------------- 2026-11-29: photos reach the vision model, caption kept, every photo counted ----------------
+  let seenModel = '';
+  const vis = { stream: (m: string, _k: number, msgs: any[]) => { seenModel = m; seenMsgs = msgs; return (async function* () { yield 'cute dog!'; })(); }, complete: async () => '{"mood":"happy","strategy":"reply"}' };
+  llm._health.reset(); llm._setAdaptersForTest({ groq: vis, gemini: vis }, { groq: 1, gemini: 1 });
+  const px = 'data:image/jpeg;base64,/9j/AAAA';
+  ev = await chatR('[2 photos] look at my dog', { images: [px, px, 'not-an-image', px, px] });
+  const lastU = seenMsgs.filter((m: any) => m.role === 'user').pop();
+  const parts = Array.isArray(lastU?.content) ? lastU.content : [];
+  check('photos: go to the vision model, at most 3, junk dropped', seenModel === llm.MODEL_CHAINS.vision[0] && parts.filter((x: any) => x.type === 'image_url').length === 3, { seenModel, n: parts.length });
+  check('photos: the model is told plainly a photo came in, with the caption', /^\[They sent 3 photos\./.test(parts[0]?.text || '') && /look at my dog/.test(parts[0]?.text || '') && !/\[2 photos\]/.test(parts[0]?.text || ''), parts[0]?.text);
+  const savedPhotoMsg = (await Message.find({ user: ru._id, role: 'user' }).sort({ timestamp: -1 }).limit(1).lean())[0];
+  check('photos: the caption is kept in the chat (not "[Multimedia]")', enc.decrypt(savedPhotoMsg?.content || '') === '[2 photos] look at my dog', enc.decrypt(savedPhotoMsg?.content || ''));
+  const ruAfter: any = await User.findById(ru._id).lean();
+  check('photos: each photo counts toward the daily photos', ruAfter.dailyImageCount === 3, ruAfter.dailyImageCount);
+
   await mongoose.disconnect(); await mongod.stop();
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASS');
   process.exit(failures ? 1 : 0);

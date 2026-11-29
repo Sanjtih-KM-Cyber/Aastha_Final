@@ -23,6 +23,7 @@ import { followUpPromptLine, followUpsAroundNow, markFollowUps } from '../servic
 import { cleanTimeZone } from '../utils/timeZone';
 import { describeGap, describeNow, KEEP_AFTER_LONG_GAP } from '../services/timeGap';
 import { repliesForModel } from '../services/replyQuote';
+import { voiceMoment } from '../services/voiceMoments';
 import { FREE_BEST_MODEL_MESSAGES, isProUser, factLimit, messagesLeft, voiceFor, monthKey, messageCap, photoCap, hasProPerks } from '../utils/plans';
 import { openQuotaWindow, quotaResetsAt } from '../utils/dailyReset';
 import { createHumanizer, humanize, trimToLastSentence } from '../services/humanize';
@@ -72,6 +73,8 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
   // newer apps handle {type:'unavailable'} (a retry button) instead of a canned apology bubble
   const canRetry = Array.isArray(caps) && caps.includes('unavailable');
   if (!images && image) images = [image];
+  // Photos (2026-11-29): only real image data URLs, at most 3 (the vision model's limit)
+  images = Array.isArray(images) ? images.filter((x: unknown) => typeof x === 'string' && /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(x)).slice(0, 3) : [];
 
   const userName = req.user.name;
   const userId = req.user._id;
@@ -134,8 +137,9 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
         (res as any).end();
     };
     if (!pro && risk !== 'crisis' && Number(user.dailyMessageCount || 0) >= messageCap(user)) return endWithLimit('messages');
-    if (!pro && risk !== 'crisis' && hasPhoto && Number((user as any).dailyImageCount || 0) >= photoCap(user)) return endWithLimit('photos');
-    if (hasPhoto) (user as any).dailyImageCount = Number((user as any).dailyImageCount || 0) + 1;
+    // every photo counts (3 photos in one message = 3 of the day's photos)
+    if (!pro && risk !== 'crisis' && hasPhoto && Number((user as any).dailyImageCount || 0) + images.length > photoCap(user)) return endWithLimit('photos');
+    if (hasPhoto) (user as any).dailyImageCount = Number((user as any).dailyImageCount || 0) + images.length;
     if (risk !== 'none') {
         (res as any).write(`data: ${JSON.stringify({ type: 'safety', level: risk, helplines: HELPLINES })}\n\n`);
         if (risk === 'crisis') {
@@ -219,12 +223,15 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
 
     const decryptedSummary = decrypt(user.memorySummary || "");
     const userFacts: string[] = (user.facts || []).map((f: string) => decrypt(f)).filter(Boolean);
+    // What the chat keeps for this message: their text ("[Photo] caption"), never the photo itself
+    const storedUserText = typeof message === 'string' && message.trim() ? message : (images && images.length ? '[Photo]' : '[Multimedia]');
     const userContextString = `User: ${userName}, Last mood: ${user.moodStatus}, Time: ${userLocalTime || "Unknown"}, Summary: ${decryptedSummary || "none"}`;
 
     let newUserMsgContent: any = message;
     if (images && images.length > 0) {
         newUserMsgContent = [
-            { type: "text", text: message || "Analyze these images." },
+            // the app sends "[Photo] caption" / "[2 photos] caption"; say plainly what came in
+            { type: "text", text: `[They sent ${images.length === 1 ? 'a photo' : `${images.length} photos`}. Look at ${images.length === 1 ? 'it' : 'them'} and react like a friend would.]\n${String(message || '').replace(/^\[(?:Image Attached|Photo|\d+ photos)\]\s*/i, '') || '(no message, just the photo)'}` },
             ...images.map((img: string) => ({ type: "image_url", image_url: { url: img } }))
         ];
     }
@@ -298,7 +305,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
 
         // Save User Message Only
         if (!isRetry) await appendMessages(userId, [
-            { role: 'user', content: encrypt(typeof newUserMsgContent === 'string' ? newUserMsgContent : '[Multimedia]'), voice_note: userVoiceUrl }
+            { role: 'user', content: encrypt(storedUserText), voice_note: userVoiceUrl }
         ]);
         return;
     }
@@ -514,20 +521,11 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // Check for Native Script TTS content
     const ttsContent: string | undefined = tagExtractor.captured.TTS || undefined;
 
-    // Force Audio if Mood is High Emotion
-    const isEmotional = risk !== 'crisis' && ['sad', 'crying', 'angry', 'concerned'].includes(subconscious.mood || '');
-    // Who gets which voice, how often (utils/plans.ts voiceFor): Free 2 notes standard voice, Pro 10 Indian (100/month) then
-    // standard, Voice Pass 20 notes + ~20 min of calls Indian then standard.
-    const voiceRule = voiceFor(user, !!isVoiceMode, cleanTextForTTS(fullTextResponse).length);
-
-    // Explicit User Intent (e.g. "Send voice note", "Speak to me")
-    const explicitVoiceIntent = /(voice note|speak|say it|tell me|talk)/i.test(newUserMsgContent as string);
-
-    // Only generate audio if:
-    // 1. Voice Mode is ACTIVE (isVoiceMode)
-    // 2. OR User explicitly asked for it
-    // 3. OR Mood is deeply emotional (Sad/Crying only)
-    const shouldGenerateAudio = ((isVoiceMode || explicitVoiceIntent || isEmotional) && voiceRule.allowed) && fullTextResponse.trim().length > 0;
+    // When a reply becomes a voice note (services/voiceMoments.ts, owner 2026-11-29: "sending all the time"):
+    // they asked for one, a voice call, or a real big moment (heavy or a big celebration) at most once a day.
+    const voiceRule = voiceFor(user, !!isVoiceMode, cleanTextForTTS(fullTextResponse).length); // which voice, how many left (utils/plans.ts)
+    const voiceReason = voiceMoment({ text: typeof message === 'string' ? message : '', mood: subconscious.mood, isVoiceMode: !!isVoiceMode, risk, lastSpontaneousAt: (user as any).lastSpontaneousVoiceAt });
+    const shouldGenerateAudio = !!voiceReason && voiceRule.allowed && fullTextResponse.trim().length > 0;
     let savedAudioUrl: string | undefined;
 
     if (shouldGenerateAudio) {
@@ -549,6 +547,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
                 savedAudioUrl = `/api/ai/stream/${audioId}`;
                 (res as any).write(`data: ${JSON.stringify({ voice_audio: savedAudioUrl, voice_note: savedAudioUrl })}\n\n`);
 
+                if (voiceReason === 'heavy' || voiceReason === 'celebrate') (user as any).lastSpontaneousVoiceAt = new Date();
                 // count it against whatever paid for it (utils/plans.ts voiceFor → source)
                 if (isVoiceMode) {
                     if (voiceRule.source === 'pass') (user as any).dailyCallChars = Number((user as any).dailyCallChars || 0) + textToSpeak.length;
@@ -577,7 +576,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     const dbContent = fullTextResponse.replace(/\[STYLE:.*?\]/g, '').replace(/\[TTS:.*?\]/g, '').trim();
 
     // CRITICAL FIX: Do not save empty messages
-    const userRow = { role: 'user' as const, content: encrypt(typeof newUserMsgContent === 'string' ? newUserMsgContent : '[Multimedia]'), voice_note: userVoiceUrl };
+    const userRow = { role: 'user' as const, content: encrypt(storedUserText), voice_note: userVoiceUrl };
     if (!dbContent && !savedAudioUrl) {
          console.warn("Generation yielded empty content (every AI provider busy).");
          // Keep THEIR message (it was lost before, so the next message had no context) and tell the app to offer a
@@ -624,11 +623,13 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // Data Donation - FIXED VALIDATION ERROR
     if (!useClone && user.isDataDonationOn && dbContent) {
          // linked to an anonymous donor hash + names, contacts and numbers scrubbed (services/trainingData.ts)
-         donatePair(user, typeof newUserMsgContent === 'string' ? newUserMsgContent : '[Multimedia]', dbContent).catch(console.error);
+         donatePair(user, storedUserText, dbContent).catch(console.error);
     }
 
-    // Quick replies for the USER, written from the reply they just got (not before it, like the old brain chips)
-    if (!useClone && risk === 'none' && !isVoiceMode && dbContent && typeof newUserMsgContent === 'string') {
+    // Quick replies for the USER, written from the reply they just got. Only to get a brand-new chat going: the
+    // first 3 exchanges ever (owner, 2026-11-29: "too many suggestion chips"). After that, never.
+    const QUICK_REPLY_EXCHANGES = 3;
+    if (!useClone && risk === 'none' && !isVoiceMode && dbContent && typeof newUserMsgContent === 'string' && totalMessages <= QUICK_REPLY_EXCHANGES * 2) {
         const chips = await suggestReplies({ botName: isAastik ? 'Aastik' : 'Aastha', userText: newUserMsgContent, reply: dbContent, ms: 3000, history: historyWindow.filter((m) => typeof m.content === 'string' && m.role !== 'system').slice(-6).map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content as string })) }).catch(() => []);
         if (chips.length) (res as any).write(`data: ${JSON.stringify({ type: 'suggestions', items: chips })}\n\n`);
     }
