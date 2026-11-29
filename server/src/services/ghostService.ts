@@ -64,7 +64,7 @@ export const init = () => {
                         continue;
                     }
 
-                    console.log(`[GhostService] Ghosting user: ${user._id} (${email})`);
+                    console.log(`[GhostService] Reaching out to inactive user ${user._id}`);
 
                     // 1. Get Keywords from latest diary entry
                     const latestEntry = await Diary.findOne({ user: user._id }).sort({ createdAt: -1 });

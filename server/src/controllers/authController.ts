@@ -201,7 +201,7 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
     });
 
     if (user) {
-        console.log(`[Auth] Strict Registration: Sending OTP to ${cleanEmail}`);
+        console.log(`[Auth] Sign-up: sending OTP (user ${user._id})`);
         // Fire and forget email
         sendOTPEmail(cleanEmail, otp).catch(e => console.error("[Auth] Background Email Error:", e));
 
@@ -287,7 +287,7 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
         // --- STRICT VERIFICATION CHECK ---
         if (user.isVerified !== true) {
              const userEmail = decrypt(user.emailEncrypted) || user.email || cleanIdentifier;
-             console.log(`[Auth] Unverified login attempt for ${cleanIdentifier}.`);
+             console.log(`[Auth] Unverified login attempt (user ${user._id})`);
 
              if (user.otpExpires && user.otpExpires > new Date()) {
                  (res as any).status(403).json({
@@ -684,7 +684,7 @@ export const initiateReset = async (req: Request, res: Response) => {
     user.otpAttempts = 0;
     await user.save();
 
-    console.log(`[Reset] Sending OTP to ${cleanEmail}`);
+    console.log(`[Reset] Sending password-reset OTP (user ${user._id})`);
     sendOTPEmail(cleanEmail, otp, 'reset').catch(e => console.error("[Reset] Email Error:", e));
 
     (res as any).status(200).json({ message: 'OTP sent.' });
@@ -848,7 +848,7 @@ export const verifyOTP = async (req: Request, res: Response) => {
         const cleanEmail = email.toLowerCase().trim();
         const emailHash = hashEmail(cleanEmail);
 
-        console.log(`[Auth] Verifying OTP for ${cleanEmail}.`);
+        console.log('[Auth] Verifying an OTP');
         const user = await User.findOne({ 
             $or: [
                 { emailHash: emailHashLookup(cleanEmail) },
@@ -1032,7 +1032,7 @@ export const toggleDataDonation = async (req: AuthRequest, res: Response) => {
 
         // RETROACTIVE DONATION
         if (isDataDonationOn && !user.hasDonatedHistory) {
-            console.log(`[Data Donation] Starting retroactive export for ${user.name}`);
+            console.log(`[Data Donation] Starting retroactive export (user ${user._id})`);
             // Run in background
             (async () => {
                 try {

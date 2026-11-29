@@ -6,7 +6,10 @@ dotenv.config();
 // ==========================================
 // CONFIGURATION: Resend (API-based Email)
 // ==========================================
-const resend = new Resend(process.env.RESEND_API_KEY || 're_123456789'); 
+const resend = new Resend(process.env.RESEND_API_KEY || 're_123456789');
+
+/** Error details for the logs WITHOUT any email address (a provider error can repeat the recipient). */
+const safeErr = (e: any) => String(e?.message || e?.name || e || 'unknown error').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '<email>').slice(0, 300);
 
 // ==========================================
 // DESIGN, matches the app (Material You lavender on a deep surface). Email-safe: tables + inline styles only,
@@ -113,14 +116,14 @@ export const sendOTPEmail = async (to: string, otp: string, purpose: OtpPurpose 
     });
 
     if (error) {
-        console.error("❌ Resend API Error:", error);
+        console.error("❌ Resend API Error:", safeErr(error));
         return false;
     }
 
     console.log("✅ OTP Email sent via Resend:", data?.id);
     return true;
   } catch (error) {
-    console.error("❌ Error sending OTP email via Resend:", error);
+    console.error("❌ Error sending OTP email via Resend:", safeErr(error));
     return false;
   }
 };
@@ -200,14 +203,14 @@ export const sendGhostEmail = async (to: string, name: string, content: string, 
       });
 
       if (error) {
-          console.error("❌ Resend API Error (Ghost):", error);
+          console.error("❌ Resend API Error (Ghost):", safeErr(error));
           return false;
       }
 
-      console.log(`✅ Ghost Email sent via Resend to ${to}. ID: ${data?.id}`);
+      console.log(`✅ Ghost Email sent via Resend. ID: ${data?.id}`);
       return true;
     } catch (error: any) {
-      console.error("❌ Error sending Ghost email via Resend:", error.message);
+      console.error("❌ Error sending Ghost email via Resend:", safeErr(error));
       return false;
     }
   };
