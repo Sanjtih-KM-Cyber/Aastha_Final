@@ -80,6 +80,17 @@ const mockRes = () => {
   const issued = resOk.body?.token ? jwt.decode(resOk.body.token) : null;
   check('fresh code verifies and issued token carries tv=1', resOk.statusCode === 200 && issued?.tv === 1, [resOk.statusCode, issued]);
 
+
+  // ---------------- 2026-12-01: sign-up "Server error" (stale unique index, missing answer) ----------------
+  await User.collection.createIndex({ phone: 1 }, { unique: true }); // an old schema's unique index on a field new accounts leave empty
+  const reg = async (body: any) => { const res = mockRes(); await auth.registerUser({ body } as any, res); return res; };
+  const base = (n: string) => ({ name: 'New ' + n, email: `new${n}@example.com`, username: `newbie${n}`, password: 'pw-123456', dateOfBirth: '1999-01-01', acceptTerms: true, securityQuestions: [{ question: 'Fav song?', answer: 'kesariya' }] });
+  const r1 = await reg(base('a'));
+  const r2 = await reg(base('b'));
+  const idx = (await User.collection.indexes()).map((i: any) => i.name);
+  check('sign-up: an old unique index no longer breaks the next sign-up (dropped, then created)', r1.statusCode === 201 && r2.statusCode === 201 && !idx.includes('phone_1'), { r1: r1.statusCode, r2: r2.statusCode, b: r2.body, idx });
+  check('sign-up: the same username again → "Username already taken" (400, not 500)', (await reg({ ...base('c'), username: 'newbiea' })).body?.message === 'Username already taken');
+  check('sign-up: a security question without an answer → 400, not a crash', (await reg({ ...base('d'), securityQuestions: [{ question: 'Fav song?' }] })).statusCode === 400);
   await mongoose.disconnect();
   await mongod.stop();
   console.log(failures === 0 ? '\nALL PASSED' : `\n${failures} FAILED`);

@@ -269,7 +269,7 @@ const IST = (iso: string) => new Date(new Date(iso).getTime() - 330 * 60_000); /
   const sent: any[] = [];
   wp.isWebPushConfigured = () => true;
   wp.sendToUser = async (id: string, p: any) => { sent.push({ id, p }); return 1; };
-  const sweepUser = await mkUser({ lastVisit: new Date(Date.now() - 2 * 86400_000), followUps: [{ text: encrypt('the interview'), dueDate: new Date(at11.getTime() - 86400_000), status: 'pending' }] });
+  const sweepUser = await mkUser({ lastVisit: new Date(at11.getTime() - 2 * 86400_000), followUps: [{ text: encrypt('the interview'), dueDate: new Date(at11.getTime() - 86400_000), status: 'pending' }] });
   const n1 = await ro.runReachOutSweep(at11);
   const n2 = await ro.runReachOutSweep(new Date(at11.getTime() + 3600_000));
   const after = await User.findById(sweepUser._id).lean();

@@ -89,6 +89,9 @@ const escapeRegex = (text: string) => {
 };
 
 // --- REGISTER ---
+// Unique indexes the User schema really needs; any other unique index found on sign-up is a leftover
+const SCHEMA_UNIQUE_FIELDS = new Set(['emailHash', 'username', 'emailEncrypted']);
+
 export const registerUser = async (req: Request, res: Response): Promise<void> => {
   try {
     const { name, email, username, password, diaryPassword, securityQuestions, dateOfBirth, acceptTerms } = (req as any).body;
@@ -158,6 +161,11 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
     masterKeyBlob1 = await encryptMasterKey(masterKey, password);
 
     if (securityQuestions && Array.isArray(securityQuestions)) {
+      // every question needs a real answer (a missing one used to crash sign-up with "Server error")
+      if (securityQuestions.some((q: any) => typeof q?.question !== 'string' || typeof q?.answer !== 'string' || !q.answer.trim())) {
+        (res as any).status(400).json({ message: 'Please answer your security question.' });
+        return;
+      }
       processedSecurityQuestions = await Promise.all(securityQuestions.map(async (q: any) => {
           const answerClean = q.answer.toLowerCase().trim();
           // Blob2: Encrypt with Security Answer (using the first one for simplicity as per requirements)
@@ -176,7 +184,8 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
     const otpCodeHash = await bcrypt.hash(otp, 8); // Optimized
     const otpExpires = new Date(Date.now() + 10 * 60 * 1000);
 
-    const user = await User.create({
+    const createUser = (doc: any) => User.create(doc);
+    const newUserDoc: any = {
       name: name,
       emailHash: emailHash,
       username: cleanUsername,
@@ -198,7 +207,23 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
       isVerified: false,
       otpCode: otpCodeHash,
       otpExpires: otpExpires
-    });
+    };
+    let user: any;
+    try {
+      user = await createUser(newUserDoc);
+    } catch (e: any) {
+      // A stale unique index from an old schema (e.g. on `email`, which new accounts leave empty) makes every
+      // second sign-up fail with "duplicate key { email: null }". Drop that one index and try once more.
+      // Dropping an index never deletes data. The indexes this schema really needs are never touched.
+      const fields = Object.keys(e?.keyPattern || {});
+      const value = e?.keyValue ? Object.values(e.keyValue)[0] : undefined;
+      if (e?.code === 11000 && fields.length && fields.every((f) => !SCHEMA_UNIQUE_FIELDS.has(f)) && (value === null || value === undefined)) {
+        const idxName = fields.map((f) => `${f}_1`).join('_');
+        console.warn(`[Auth] dropping stale unique index ${idxName} (empty on new accounts)`);
+        await User.collection.dropIndex(idxName).catch(() => {});
+        user = await createUser(newUserDoc);
+      } else throw e;
+    }
 
     if (user) {
         console.log(`[Auth] Sign-up: sending OTP (user ${user._id})`);
@@ -211,8 +236,18 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
             email: cleanEmail
         });
     }
-  } catch (error) {
-    console.error("Register Error:", error);
+  } catch (error: any) {
+    // Never log the email / username (2026-11-29). A duplicate key names only the index.
+    if (error?.code === 11000) {
+      const idx = Object.keys(error?.keyPattern || {}).join(',') || 'unknown';
+      console.error(`Register Error: duplicate key on index [${idx}]`);
+      const msg = /username/.test(idx) ? 'Username already taken'
+        : /email/i.test(idx) ? 'Email already registered'
+        : 'This account clashes with an old record. Please contact support.';
+      (res as any).status(400).json({ message: msg });
+      return;
+    }
+    console.error('Register Error:', error?.name || 'Error', String(error?.message || '').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '<email>').slice(0, 300));
     (res as any).status(500).json({ message: 'Server error' });
   }
 };
