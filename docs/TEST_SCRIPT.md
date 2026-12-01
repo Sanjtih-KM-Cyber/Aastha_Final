@@ -150,6 +150,7 @@
 49bf. [ ] A day of normal chat: no voice notes unless you ask ("send me a voice note") or it's a big moment (big good news with energy, or something heavy and long). Never two spontaneous ones in a day.
 49bg. [ ] New account (or after Start fresh): quick-reply chips for the first 3 messages, then never again.
 49bh. [ ] Owner account: open the Diary → "Unlock your older entries" card → enter the password from BEFORE the reset + your current one → older entries open again. Log out and in → no card.
+49bi. [ ] Settings → Connection → Language: pick Hindi, chat a bit (replies in Hindi). Switch back to "Match how I write (auto)" and type in English → the very next reply is in English.
 49. [ ] Settings → Data & Privacy → Export: name, date of birth, city, avatar come out readable.
 
 ## 16. Crash reporting (only if `SENTRY_DSN` / `VITE_SENTRY_DSN` are set)

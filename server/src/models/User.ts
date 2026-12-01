@@ -202,6 +202,7 @@ export interface IUser extends Document {
   dailyVoiceCount: number; // <--- NEW: Daily Voice Note Limit for Free Users
   dailyImageCount?: number; // photos sent this 24 h window (Free: 3, utils/plans.ts)
   lastSpontaneousVoiceAt?: Date;
+  languageChangedAt?: Date;
   dailyCallChars?: number;  // characters spoken in the Indian voice on voice calls this window (Voice Pass)
   proVoiceMonth?: { key: string; count: number }; // Pro: Indian-voice notes this month (ceiling 100)
   customPlan?: { messages: number; photos: number; notes: number; callMinutes: number; extras: boolean; startedAt: Date; expiresAt: Date; usedNotes: number; usedCallChars: number }; // Pro Max (utils/proMax.ts)
@@ -425,6 +426,7 @@ const userSchema = new Schema<IUser>({
   dailyImageCount: { type: Number, default: 0 },
   dailyCallChars: { type: Number, default: 0 },
   lastSpontaneousVoiceAt: Date, // last voice note she sent on her own (services/voiceMoments.ts, ≤ 1 a day)
+  languageChangedAt: Date,      // when they last changed the language setting (prompt: "they just switched")
   proVoiceMonth: { key: String, count: { type: Number, default: 0 } },
   // Pro Max, build your own plan (utils/proMax.ts); -1 = unlimited
   customPlan: {

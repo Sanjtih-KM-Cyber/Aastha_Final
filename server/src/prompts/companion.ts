@@ -175,13 +175,23 @@ const LANGUAGE_NAMES: Record<string, string> = {
 export const SUPPORTED_LANGUAGES = ['auto', ...Object.keys(LANGUAGE_NAMES)];
 
 /** Language + region preference (A9). 'auto' = follow whatever they write in. */
-export function describeLanguage(pref?: string, region?: string): string {
+/**
+ * `justChanged` (2026-12-01): they changed the language setting a moment ago. The earlier chat is still in the old
+ * language and the model kept copying its own recent replies, so switching back to "match how I write" seemed to
+ * do nothing. Say it plainly for the next few messages.
+ */
+export function describeLanguage(pref?: string, region?: string, justChanged = false): string {
   const lang = LANGUAGE_NAMES[(pref || 'auto').toLowerCase()];
   const parts: string[] = [
     lang
       ? `They prefer chatting in ${lang}. Default to it, but if they switch language in a message, follow them.`
-      : 'Reply in whatever language they write in.',
+      : 'Reply in the language and script of their LATEST message, not the language of earlier messages or of your own earlier replies.',
   ];
+  if (justChanged) {
+    parts.push(lang
+      ? `They just changed the app's language setting to ${lang}: from now on reply in ${lang}, even though earlier messages in this chat are in another language.`
+      : "They just changed the app's language setting back to \"match how I write\": earlier messages in this chat were in another language, don't carry on in it. Use the language of their latest message.");
+  }
   if (region && region.trim())
     parts.push(`They're from/in ${region.trim().slice(0, 60)}, use that region's casual expressions only after they do, and never mix in slang from other regions.`);
   else parts.push("Don't use regional slang they haven't used themselves.");

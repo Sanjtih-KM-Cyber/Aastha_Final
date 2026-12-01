@@ -596,6 +596,7 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
         if (preferredLanguage !== undefined) {
             const lang = String(preferredLanguage).toLowerCase();
             if (!SUPPORTED_LANGUAGES.includes(lang)) return (res as any).status(400).json({ message: 'Unsupported language' });
+            if ((user.preferredLanguage || 'auto') !== lang) (user as any).languageChangedAt = new Date();
             user.preferredLanguage = lang;
         }
         if (region !== undefined) user.region = String(region || '').trim().slice(0, 60);

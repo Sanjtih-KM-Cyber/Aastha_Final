@@ -338,6 +338,9 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
         ? nicknamePromptLine(nick.value, !!nick.announced, isAastik ? 'aastik' : 'aastha') : '';
     if (nicknameLine && !nick.announced) User.updateOne({ _id: user._id }, { $set: { 'nickname.announced': true } }).catch(() => {});
 
+    // Language setting changed a moment ago: until they've sent a few messages since, say so plainly
+    const langAt = (user as any).languageChangedAt ? new Date((user as any).languageChangedAt).getTime() : 0;
+    const languageJustChanged = !!langAt && recentMessages.filter((m: any) => m.role === 'user' && new Date(m.timestamp).getTime() > langAt).length < 3;
     // Their clock, from their time zone (the app's string is only a fallback when we don't know the zone yet)
     const knownTz = cleanTimeZone(timeZone) || cleanTimeZone((user as any).timeZone);
     const nowLine = knownTz ? describeNow(new Date(), knownTz) : describeTime(userLocalTime, typeof userLocalHour === 'number' ? userLocalHour : undefined);
@@ -355,7 +358,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
         voiceAvailable,
         styleLine: describeStyle(user.styleProfile as any),
         bondLine: bondPromptLine(user.bond as any, bondLeveledUp),
-        languageLine: describeLanguage(user.preferredLanguage, user.region),
+        languageLine: describeLanguage(user.preferredLanguage, user.region, languageJustChanged),
         nicknameLine: nicknameLine || undefined,
         safetyBlock: risk === 'crisis' ? CRISIS_PROMPT : risk === 'concern' ? CONCERN_PROMPT : undefined,
         thinking: false, // set below
@@ -392,7 +395,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
             voiceAvailable,
             styleLine: describeStyle(user.styleProfile as any),
             bondLine: bondPromptLine(user.bond as any, bondLeveledUp),
-            languageLine: describeLanguage(user.preferredLanguage, user.region),
+            languageLine: describeLanguage(user.preferredLanguage, user.region, languageJustChanged),
             safetyBlock: risk === 'concern' ? CONCERN_PROMPT : undefined,
             thinking: true,
             gifs: allowGifs,

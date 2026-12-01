@@ -66,6 +66,8 @@ const mockRes = () => {
   check('language switch is followed (English → Bengali)', st.lang === 'bengali', st);
   check('settings list includes world + more Indian languages', ['spanish', 'arabic', 'japanese', 'assamese', 'nepali', 'tanglish'].every((l) => SUPPORTED_LANGUAGES.includes(l)));
   check('preferred language reaches the prompt', /Spanish/.test(describeLanguage('spanish')));
+  check('language auto: follow their LATEST message, not earlier ones', /LATEST message/.test(describeLanguage('auto')) && !/just changed/.test(describeLanguage('auto')));
+  check('language just switched: said plainly (both ways)', /back to "match how I write"/.test(describeLanguage('auto', '', true)) && /changed the app's language setting to Spanish/.test(describeLanguage('spanish', '', true)));
 
   // ---------------- DB-backed ----------------
   const mongod = await MongoMemoryServer.create();
@@ -217,6 +219,14 @@ const mockRes = () => {
   const lastUser = seenMsgs.filter((m: any) => m.role === 'user').pop();
   check('reply: the quoted message reaches the model as a clear note', String(lastUser?.content || '').startsWith('[Replying to their own earlier message: "what did you have for dinner?"]\nhello??'), lastUser);
   check('time: the prompt carries their real clock', /Their time right now: \w+day \d+ \w+, \d+:\d\d [AP]M/.test(seenMsgs[0]?.content || ''));
+
+  // ---------------- 2026-12-01: switching language back to "match how I write" ----------------
+  await User.updateOne({ _id: ru._id }, { $set: { preferredLanguage: 'auto', languageChangedAt: new Date() } });
+  await chatR('hey whats up');
+  check('language: right after switching back, the prompt says so', /back to "match how I write"/.test(seenMsgs[0]?.content || ''));
+  await chatR('ok cool'); await chatR('tell me something fun');
+  await chatR('haha nice');
+  check('language: a few messages later the note is gone', !/back to "match how I write"/.test(seenMsgs[0]?.content || ''));
 
   // ---------------- 2026-11-29: photos reach the vision model, caption kept, every photo counted ----------------
   let seenModel = '';
