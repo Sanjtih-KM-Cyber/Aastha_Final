@@ -220,6 +220,34 @@ const mockRes = () => {
   check('reply: the quoted message reaches the model as a clear note', String(lastUser?.content || '').startsWith('[Replying to their own earlier message: "what did you have for dinner?"]\nhello??'), lastUser);
   check('time: the prompt carries their real clock', /Their time right now: \w+day \d+ \w+, \d+:\d\d [AP]M/.test(seenMsgs[0]?.content || ''));
 
+  // ---------------- 2026-12-01: identity, continuity, replies with context ----------------
+  const { buildCompanionPrompt: bcp } = require(`${SRV}/prompts/companion`);
+  const pA = bcp({ persona: 'aastha', userName: 'S', userMood: 'neutral', facts: [], timeContext: 'x', voiceAvailable: true });
+  const pK = bcp({ persona: 'aastik', userName: 'S', userMood: 'neutral', facts: [], timeContext: 'x', voiceAvailable: true });
+  check('identity: she is Aastha / Aastik from the Aastha team, never ChatGPT or OpenAI', /You are Aastha, an AI companion/.test(pA) && /You are Aastik, an AI companion/.test(pK) && /Never say you are ChatGPT/.test(pA) && !/\{\{botName\}\}/.test(pA + pK));
+  check('no repeats: told never to send the same reply twice', /Never send the same reply twice/.test(pA));
+
+  // her reply to the previous message is saved before the next one is answered
+  let sawPrevious = false;
+  const order = { stream: (_m: string, _k: number, msgs: any[]) => { seenMsgs = msgs; sawPrevious = msgs.some((x: any) => x.role === 'user' && /first thing/.test(String(x.content))) && msgs.some((x: any) => x.role === 'assistant' && /reply one/.test(String(x.content))); return (async function* () { yield 'reply one'; })(); }, complete: async () => '{"mood":"neutral","strategy":"reply"}' };
+  llm._health.reset(); llm._setAdaptersForTest({ groq: order, gemini: order }, { groq: 1, gemini: 1 });
+  await chatR('first thing i want to say');
+  const ownSaved = await Message.countDocuments({ user: ru._id, role: 'user' });
+  await chatR('and the second thing');
+  check('continuity: the previous exchange is in her history for the next message', sawPrevious);
+  check('continuity: each message saved once', (await Message.countDocuments({ user: ru._id, role: 'user' })) === ownSaved + 1);
+
+  // replying to an OLD message (outside the 30 she sees) brings the chat around it
+  const rq2 = require(`${SRV}/services/replyQuote`);
+  const old = [
+    { role: 'user', content: 'my sister riya got into IIT bombay!!', timestamp: new Date(Date.now() - 3 * 86400_000) },
+    { role: 'assistant', content: 'WAIT riya?? thats huge, tell her I said congrats', timestamp: new Date(Date.now() - 3 * 86400_000 + 60_000) },
+    { role: 'user', content: 'she starts in july', timestamp: new Date(Date.now() - 3 * 86400_000 + 120_000) },
+  ];
+  const ctxLine = rq2.findQuotedContext('WAIT riya?? thats huge, tell her I said congrats', old, 'Aastha');
+  check('reply context: finds the old message and the chat around it', /3 days ago/.test(ctxLine) && /IIT bombay/.test(ctxLine) && /she starts in july/.test(ctxLine), ctxLine);
+  check('reply context: a reply that is not the first of several quick messages is still understood', /^hey\n\[Replying to your earlier message: "you there\?"\]\nyes/.test(rq2.replyForModel('hey\n> Replying to Aastha: "you there?"\n\nyes')), rq2.replyForModel('hey\n> Replying to Aastha: "you there?"\n\nyes'));
+
   // ---------------- 2026-12-01: switching language back to "match how I write" ----------------
   await User.updateOne({ _id: ru._id }, { $set: { preferredLanguage: 'auto', languageChangedAt: new Date() } });
   await chatR('hey whats up');

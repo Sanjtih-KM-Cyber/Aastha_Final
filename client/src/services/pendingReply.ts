@@ -60,7 +60,10 @@ const ms = (t: number | string) => new Date(t).getTime() || 0;
  * Voice notes / photos are saved with different text (p.text = ''): then the newest message must be an
  * assistant reply newer than our send (2 min clock-skew allowance).
  */
-export const replyArrived = (history: Msg[], p: InFlight): 'reply' | 'user-only' | 'no' => {
+// The server saves THEIR message the moment it arrives (2026-12-01), so "saved without a reply" only means
+// "she chose to listen" once enough time has passed for a reply to be written.
+export const USER_ONLY_AFTER_MS = 2 * 60_000;
+export const replyArrived = (history: Msg[], p: InFlight, now = Date.now()): 'reply' | 'user-only' | 'no' => {
   if (!history.length) return 'no';
   const want = p.text.trim();
   if (want) {
@@ -68,7 +71,7 @@ export const replyArrived = (history: Msg[], p: InFlight): 'reply' | 'user-only'
       const m = history[i];
       if (ms(m.timestamp) < p.sentAt - 10 * 60_000) break;
       if (m.role === 'user' && String(m.content || '').trim() === want) {
-        return history.slice(i + 1).some((n) => n.role === 'assistant') ? 'reply' : 'user-only';
+        return history.slice(i + 1).some((n) => n.role === 'assistant') ? 'reply' : (now - p.sentAt > USER_ONLY_AFTER_MS ? 'user-only' : 'no');
       }
     }
     return 'no';

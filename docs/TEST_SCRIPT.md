@@ -151,6 +151,8 @@
 49bg. [ ] New account (or after Start fresh): quick-reply chips for the first 3 messages, then never again.
 49bh. [ ] Owner account: open the Diary → "Unlock your older entries" card → enter the password from BEFORE the reset + your current one → older entries open again. Log out and in → no card.
 49bi. [ ] Settings → Connection → Language: pick Hindi, chat a bit (replies in Hindi). Switch back to "Match how I write (auto)" and type in English → the very next reply is in English.
+49bj. [ ] Ask "who made you" / "are you ChatGPT" / "which model are you" (also in Hindi/Marathi), with Aastha and with Aastik → never ChatGPT/OpenAI; she says she's Aastha/Aastik from the Aastha team and that she's an AI. Ask "who are you" 3 times → 3 different answers, she notices you asked again.
+49bk. [ ] Send two messages quickly while she's still typing → the second reply knows about the first. Reply to an old message from days ago → she knows what that was about.
 49. [ ] Settings → Data & Privacy → Export: name, date of birth, city, avatar come out readable.
 
 ## 16. Crash reporting (only if `SENTRY_DSN` / `VITE_SENTRY_DSN` are set)

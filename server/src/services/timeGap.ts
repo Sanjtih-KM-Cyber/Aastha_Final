@@ -16,7 +16,7 @@ import { dayKeyIn, dayNum, hourIn, tzOrDefault } from '../utils/timeZone';
 export const SHORT_BREAK_MIN = 30;
 export const NEW_MOMENT_H = 3;
 export const TRIM_HISTORY_H = 6;
-export const KEEP_AFTER_LONG_GAP = 6; // old messages kept after a ≥ 6 h gap
+export const KEEP_AFTER_LONG_GAP = 10; // old messages kept after a ≥ 6 h gap (was 6; enough to remember where it left off)
 
 const partOfDay = (h: number) => (h >= 5 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : h >= 17 && h < 22 ? 'evening' : 'night');
 

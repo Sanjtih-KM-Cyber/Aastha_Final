@@ -37,7 +37,8 @@ describe('replies survive closing the app', () => {
     const old = [{ role: 'user', content: 'earlier', timestamp: T - 60_000 }, { role: 'assistant', content: 'old reply', timestamp: T - 50_000 }];
     expect(replyArrived(old, p)).toBe('no'); // the previous reply is not ours
     expect(replyArrived([...old, { role: 'user', content: 'hey how are you', timestamp: T + 9000 }, { role: 'assistant', content: 'good!', timestamp: T + 9000 }], p)).toBe('reply');
-    expect(replyArrived([...old, { role: 'user', content: 'hey how are you', timestamp: T + 2000 }], p)).toBe('user-only'); // she just listened
+    expect(replyArrived([...old, { role: 'user', content: 'hey how are you', timestamp: T + 2000 }], p, T + 3 * 60_000)).toBe('user-only'); // she just listened
+    expect(replyArrived([...old, { role: 'user', content: 'hey how are you', timestamp: T + 2000 }], p, T + 5000)).toBe('no'); // saved first, reply still being written
   });
 
   it('voice note / photo: newest message is a fresh reply', () => {

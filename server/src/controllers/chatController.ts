@@ -22,7 +22,7 @@ import { describeRecentReactions, setReaction, isAllowedReaction } from '../serv
 import { followUpPromptLine, followUpsAroundNow, markFollowUps } from '../services/reachOut';
 import { cleanTimeZone } from '../utils/timeZone';
 import { describeGap, describeNow, KEEP_AFTER_LONG_GAP } from '../services/timeGap';
-import { repliesForModel } from '../services/replyQuote';
+import { repliesForModel, replyForModel, parseReply, findQuotedContext } from '../services/replyQuote';
 import { voiceMoment } from '../services/voiceMoments';
 import { FREE_BEST_MODEL_MESSAGES, isProUser, factLimit, messagesLeft, voiceFor, monthKey, messageCap, photoCap, hasProPerks } from '../utils/plans';
 import { openQuotaWindow, quotaResetsAt } from '../utils/dailyReset';
@@ -205,7 +205,8 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // =================================================================================
     // 2. SUBCONSCIOUS (The Brain)
     // =================================================================================
-    const savedRecent = await getRecentMessages(userId, 20);
+    // 30 messages of history (was 20; owner 2026-12-01: "it's not continuous")
+    const savedRecent = await getRecentMessages(userId, 30);
     // A retry of a message that is already saved without a reply (she couldn't answer, or the connection died before
     // she did): don't save it twice and don't show it to her twice (owner, 2026-11-29).
     const lastSaved: any = savedRecent[savedRecent.length - 1];
@@ -225,6 +226,14 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     const userFacts: string[] = (user.facts || []).map((f: string) => decrypt(f)).filter(Boolean);
     // What the chat keeps for this message: their text ("[Photo] caption"), never the photo itself
     const storedUserText = typeof message === 'string' && message.trim() ? message : (images && images.length ? '[Photo]' : '[Multimedia]');
+    // Save THEIR message right away (2026-12-01). It used to be saved only at the very end, after the reply, GIF and
+    // voice note, so a message sent while she was still typing was answered without the previous exchange.
+    // (A retry of an already-saved message is not saved twice.)
+    let savedUserDoc: any = isRetry ? lastSaved : null;
+    if (!isRetry) {
+        const [u] = await appendMessages(userId, [{ role: 'user', content: encrypt(storedUserText), voice_note: userVoiceUrl }]);
+        savedUserDoc = u;
+    }
     const userContextString = `User: ${userName}, Last mood: ${user.moodStatus}, Time: ${userLocalTime || "Unknown"}, Summary: ${decryptedSummary || "none"}`;
 
     let newUserMsgContent: any = message;
@@ -294,7 +303,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // FAIL-SAFE LISTENING MODE
     if (subconscious.strategy === 'listen') {
         if (subconscious.reaction) {
-            (res as any).write(`data: ${JSON.stringify({ type: 'reaction', reaction: subconscious.reaction, messageId: recentMessages[recentMessages.length - 1]?._id })}\n\n`);
+            (res as any).write(`data: ${JSON.stringify({ type: 'reaction', reaction: subconscious.reaction, messageId: savedUserDoc?._id || recentMessages[recentMessages.length - 1]?._id })}\n\n`);
         }
 
         user.socialBattery = Math.max(0, user.socialBattery - 2);
@@ -303,10 +312,7 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
         (res as any).write('data: [DONE]\n\n');
         (res as any).end();
 
-        // Save User Message Only
-        if (!isRetry) await appendMessages(userId, [
-            { role: 'user', content: encrypt(storedUserText), voice_note: userVoiceUrl }
-        ]);
+        // their message is already saved (above)
         return;
     }
 
@@ -437,6 +443,17 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // After a long gap only the last few old messages go in, so a stale thread doesn't steer the reply
     // Replies to a message become a clear "[Replying to …]" note for the model (services/replyQuote.ts)
     const generationHistory: ChatMessage[] = repliesForModel([...(timeGap.trim ? baseHistory.slice(-KEEP_AFTER_LONG_GAP) : baseHistory), { role: 'user', content: newUserMsgContent }]);
+    // Replying to an older message (outside the window she sees): find it in the saved chat and give her the bit of
+    // conversation around it (services/replyQuote.ts, 2026-12-01: "using the reply option, it's not getting the context")
+    if (typeof newUserMsgContent === 'string' && parseReply(newUserMsgContent)) {
+        try {
+            const pr = parseReply(newUserMsgContent)!;
+            const all = await getRecentMessages(userId, 300);
+            const older = all.slice(0, Math.max(0, all.length - recentMessages.length - 1)).map((m: any) => ({ role: m.role, content: decrypt(m.content || ''), timestamp: m.timestamp }));
+            const ctx = findQuotedContext(pr.quote, older, isAastik ? 'Aastik' : 'Aastha');
+            if (ctx) generationHistory[generationHistory.length - 1] = { role: 'user', content: replyForModel(newUserMsgContent, ctx) };
+        } catch { /* the plain reply note is still there */ }
+    }
 
     const sendContent = (text: string) => (res as any).write(`data: ${JSON.stringify({ content: text })}\n\n`);
     if (think) (res as any).write(`data: ${JSON.stringify({ type: 'thinking_start' })}\n\n`);
@@ -509,6 +526,17 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     }
     if (think) (res as any).write(`data: ${JSON.stringify({ type: 'thinking_end' })}\n\n`);
 
+    // Save HER reply as soon as its text is done (the GIF and voice note are attached below when ready), so the
+    // next message always sees this exchange.
+    const dbContent = fullTextResponse.replace(/\[STYLE:.*?\]/g, '').replace(/\[TTS:.*?\]/g, '').trim();
+    let savedBotDoc: any = null;
+    if (dbContent) {
+        const [b] = await appendMessages(userId, [{ role: 'assistant', content: encrypt(dbContent), ...(useClone ? { isClone: true } : {}) }]);
+        savedBotDoc = b;
+        // Real ids → the app can attach reactions to this reply (7.4)
+        (res as any).write(`data: ${JSON.stringify({ type: 'saved', userId: String(savedUserDoc?._id || ''), assistantId: String(savedBotDoc?._id || '') })}\n\n`);
+    }
+
     // GIF reaction (tag already stripped from the visible text)
     let gif: Awaited<ReturnType<typeof searchGif>> = null;
     if (allowGifs && tagExtractor.captured.GIF && fullTextResponse.trim()) {
@@ -575,30 +603,18 @@ export const chatWithAI = async (req: AuthRequest, res: Response) => {
     // 6. SAVE & MEMORY
     // =================================================================================
 
-    // Clean all tags for DB (Style and TTS tags)
-    const dbContent = fullTextResponse.replace(/\[STYLE:.*?\]/g, '').replace(/\[TTS:.*?\]/g, '').trim();
-
-    // CRITICAL FIX: Do not save empty messages
-    const userRow = { role: 'user' as const, content: encrypt(storedUserText), voice_note: userVoiceUrl };
     if (!dbContent && !savedAudioUrl) {
          console.warn("Generation yielded empty content (every AI provider busy).");
-         // Keep THEIR message (it was lost before, so the next message had no context) and tell the app to offer a
-         // retry. The retry is recognised above (isRetry) and not saved twice (owner, 2026-11-29).
-         if (!isRetry && typeof newUserMsgContent === 'string' && newUserMsgContent.trim()) {
-             const [u] = await appendMessages(userId, [userRow]).catch(() => [] as any[]);
-             if (u) (res as any).write(`data: ${JSON.stringify({ type: 'saved', userId: String(u._id || ''), assistantId: '' })}\n\n`);
-         }
+         // THEIR message is already saved (so the next message has the context); the app offers a retry, which is
+         // recognised above (isRetry) and not saved twice (owner, 2026-11-29).
+         if (savedUserDoc) (res as any).write(`data: ${JSON.stringify({ type: 'saved', userId: String(savedUserDoc._id || ''), assistantId: '' })}\n\n`);
          if (canRetry) (res as any).write(`data: ${JSON.stringify({ type: 'unavailable' })}\n\n`);
          else (res as any).write(`data: ${JSON.stringify({ content: " I'm a little overwhelmed right now 😅 give me a minute and say that again?" })}\n\n`);
     } else {
-        const saved = await appendMessages(userId, [
-            ...(isRetry ? [] : [userRow]),
-            { role: 'assistant', content: encrypt(dbContent || "[...]"), voice_note: savedAudioUrl, ...(useClone ? { isClone: true } : {}), ...(gif ? { gif } : {}) },
-        ]);
-        const savedUser: any = isRetry ? lastSaved : saved[0];
-        const savedBot: any = saved[saved.length - 1];
-        // Real ids → the app can attach reactions to this reply (7.4)
-        (res as any).write(`data: ${JSON.stringify({ type: 'saved', userId: String(savedUser?._id || ''), assistantId: String(savedBot?._id || '') })}\n\n`);
+        // the reply was saved when its text was done; attach the GIF / voice note now
+        if (savedBotDoc && (gif || savedAudioUrl)) {
+            await MessageModel.updateOne({ _id: savedBotDoc._id }, { $set: { ...(gif ? { gif } : {}), ...(savedAudioUrl ? { voice_note: savedAudioUrl } : {}) } }).catch(() => {});
+        }
         // Asked about it in chat → no separate check-in notification
         if (followUpLine) await markFollowUps(userId, aroundNow.slice(0, 2).map((f: any) => f._id), 'asked').catch(() => {});
 
